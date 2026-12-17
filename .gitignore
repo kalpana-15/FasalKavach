@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build outputs
+frontend/dist/
+frontend/.vite/
+build/
+dist/
+
+# Environment & secrets
+.env
+.env.local
+frontend/.env
+frontend/.env.local
+backend/.env
+
+# Local mock state & generated audio
+backend/local_db.json
+backend/mock_audio/
+*.mp3
+*.wav
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

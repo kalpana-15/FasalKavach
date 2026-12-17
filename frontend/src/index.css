@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: "Inter", "Noto Sans Devanagari", system-ui, sans-serif;
+  }
+}
+
+/* Custom Leaflet dark-mode polish and pulsing frost marker */
+.leaflet-container {
+  background: #0f172a;
+  font-family: "Inter", "Noto Sans Devanagari", sans-serif;
+}
+
+.leaflet-popup-content-wrapper {
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 0.75rem;
+}
+
+.leaflet-popup-tip {
+  background: #0f172a;
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+.frost-pulse {
+  animation: pulseRing 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+/* Custom range slider styling */
+input[type="range"] {
+  accent-color: #10b981;
+}

@@ -1,0 +1,28 @@
+{
+  "pinLookup": {
+    "801302": { "village": "Hilsa", "block": "Hilsa", "district": "Nalanda", "state": "Bihar", "latitude": 25.3182, "longitude": 85.2804 },
+    "803101": { "village": "Bihar Sharif", "block": "Bihar Sharif", "district": "Nalanda", "state": "Bihar", "latitude": 25.1982, "longitude": 85.5149 },
+    "803116": { "village": "Rajgir", "block": "Rajgir", "district": "Nalanda", "state": "Bihar", "latitude": 25.0285, "longitude": 85.4201 },
+    "803110": { "village": "Harnaut", "block": "Harnaut", "district": "Nalanda", "state": "Bihar", "latitude": 25.3694, "longitude": 85.5241 },
+    "848125": { "village": "Pusa", "block": "Pusa", "district": "Samastipur", "state": "Bihar", "latitude": 25.9830, "longitude": 85.6745 },
+    "848114": { "village": "Dalsinghsarai", "block": "Dalsinghsarai", "district": "Samastipur", "state": "Bihar", "latitude": 25.6725, "longitude": 85.8342 },
+    "848210": { "village": "Rosera", "block": "Rosera", "district": "Samastipur", "state": "Bihar", "latitude": 25.7528, "longitude": 86.0267 },
+    "848101": { "village": "Samastipur", "block": "Samastipur", "district": "Samastipur", "state": "Bihar", "latitude": 25.8629, "longitude": 85.7810 },
+    "844101": { "village": "Hajipur", "block": "Hajipur", "district": "Vaishali", "state": "Bihar", "latitude": 25.6892, "longitude": 85.2094 },
+    "844506": { "village": "Mahnar", "block": "Mahnar", "district": "Vaishali", "state": "Bihar", "latitude": 25.6095, "longitude": 85.5021 },
+    "844121": { "village": "Lalganj", "block": "Lalganj", "district": "Vaishali", "state": "Bihar", "latitude": 25.8691, "longitude": 85.1742 },
+    "844114": { "village": "Bidupur", "block": "Bidupur", "district": "Vaishali", "state": "Bihar", "latitude": 25.6472, "longitude": 85.3446 },
+    "800001": { "village": "Patna Rural", "block": "Phulwari", "district": "Patna", "state": "Bihar", "latitude": 25.5653, "longitude": 85.0751 },
+    "842001": { "village": "Musahri", "block": "Musahri", "district": "Muzaffarpur", "state": "Bihar", "latitude": 26.1209, "longitude": 85.3906 },
+    "225001": { "village": "Nawabganj", "block": "Nawabganj", "district": "Barabanki", "state": "Uttar Pradesh", "latitude": 26.9255, "longitude": 81.1834 },
+    "282001": { "village": "Bichpuri", "block": "Bichpuri", "district": "Agra", "state": "Uttar Pradesh", "latitude": 27.1767, "longitude": 77.9122 }
+  },
+  "prefixCentroids": {
+    "803": { "village": "Nalanda Block Centroid", "district": "Nalanda", "state": "Bihar", "latitude": 25.1982, "longitude": 85.5149 },
+    "801": { "village": "West Nalanda Centroid", "district": "Nalanda", "state": "Bihar", "latitude": 25.3182, "longitude": 85.2804 },
+    "848": { "village": "Samastipur Block Centroid", "district": "Samastipur", "state": "Bihar", "latitude": 25.8629, "longitude": 85.7810 },
+    "844": { "village": "Vaishali Block Centroid", "district": "Vaishali", "state": "Bihar", "latitude": 25.6892, "longitude": 85.2094 },
+    "225": { "village": "Barabanki Block Centroid", "district": "Barabanki", "state": "Uttar Pradesh", "latitude": 26.9255, "longitude": 81.1834 },
+    "282": { "village": "Agra Block Centroid", "district": "Agra", "state": "Uttar Pradesh", "latitude": 27.1767, "longitude": 77.9122 }
+  }
+}
