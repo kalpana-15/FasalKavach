@@ -1,0 +1,208 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FasalKavach (फसलकवच) — Hyperlocal Frost & Blight Early-Warning System (ap-south-1).
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 256
+    Environment:
+      Variables:
+        MOCK_AWS: "false"
+        S3_VOICE_BUCKET: !Ref VoiceAdvisoryBucket
+        BEDROCK_MODEL_ID: "apac.amazon.nova-lite-v1:0"
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Storage & Database
+  # ---------------------------------------------------------------------------
+  VoiceAdvisoryBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: fasalkavach-voice-advisories
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  PlotsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FasalKavach_Plots
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: plot_id
+          AttributeType: S
+        - AttributeName: phone_number
+          AttributeType: S
+        - AttributeName: cluster_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: plot_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: PhoneNumberIndex
+          KeySchema:
+            - AttributeName: phone_number
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: ClusterIndex
+          KeySchema:
+            - AttributeName: cluster_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  RiskLogsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FasalKavach_RiskLogs
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: plot_id
+          AttributeType: S
+        - AttributeName: eval_timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: plot_id
+          KeyType: HASH
+        - AttributeName: eval_timestamp
+          KeyType: RANGE
+
+  ClusterOffsetsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FasalKavach_ClusterOffsets
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: cluster_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: cluster_id
+          KeyType: HASH
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FasalKavach_Users
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+        - AttributeName: phone_number
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: PhoneIndex
+          KeySchema:
+            - AttributeName: phone_number
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  # ---------------------------------------------------------------------------
+  # HTTP API Gateway
+  # ---------------------------------------------------------------------------
+  FasalKavachHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+
+  # ---------------------------------------------------------------------------
+  # Lambda Functions
+  # ---------------------------------------------------------------------------
+  EvaluateFrostRiskFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: evaluate_frost_risk.lambda_handler
+      CodeUri: .
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PlotsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RiskLogsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ClusterOffsetsTable
+        - S3CrudPolicy:
+            BucketName: !Ref VoiceAdvisoryBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - polly:SynthesizeSpeech
+                - sns:Publish
+              Resource: "*"
+      Events:
+        Daily4PmIstTrigger:
+          Type: Schedule
+          Properties:
+            Schedule: cron(30 10 * * ? *)
+            Description: Daily 4:00 PM IST microclimate frost & blight evaluation
+        EvaluateApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FasalKavachHttpApi
+            Path: /api/evaluate
+            Method: POST
+
+  LogFarmerFeedbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: log_farmer_feedback.lambda_handler
+      CodeUri: .
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref PlotsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClusterOffsetsTable
+      Events:
+        FeedbackApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FasalKavachHttpApi
+            Path: /api/feedback
+            Method: POST
+
+  AnalyzeLeafPhotoFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: analyze_leaf_photo.lambda_handler
+      CodeUri: .
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref VoiceAdvisoryBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - polly:SynthesizeSpeech
+              Resource: "*"
+      Events:
+        LeafTriageApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FasalKavachHttpApi
+            Path: /api/leaf-triage
+            Method: POST
+
+Outputs:
+  ApiEndpoint:
+    Description: HTTP API endpoint URL for Vite/PWA VITE_API_BASE_URL
+    Value: !Sub "https://${FasalKavachHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  VoiceBucketName:
+    Value: !Ref VoiceAdvisoryBucket

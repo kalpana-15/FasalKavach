@@ -46,6 +46,9 @@
         "area_unit": "bigha",
         "area_acres": 0.94,
         "dialect": "hindi",
+        "registered_by_user_id": "user-farmer-01",
+        "registered_by_role": "FARMER",
+        "registration_mode": "SELF",
         "created_at": "2026-12-10T10:00:00+05:30"
       }
     },
@@ -95,6 +98,38 @@
         "frost_confirmed_count": 4,
         "estimated_savings_inr": 122000,
         "updated_at": "2026-12-17T07:30:00+05:30"
+      }
+    },
+    {
+      "TableName": "FasalKavach_Users",
+      "BillingMode": "PAY_PER_REQUEST",
+      "AttributeDefinitions": [
+        { "AttributeName": "user_id", "AttributeType": "S" },
+        { "AttributeName": "phone_number", "AttributeType": "S" }
+      ],
+      "KeySchema": [
+        { "AttributeName": "user_id", "KeyType": "HASH" }
+      ],
+      "GlobalSecondaryIndexes": [
+        {
+          "IndexName": "PhoneIndex",
+          "KeySchema": [
+            { "AttributeName": "phone_number", "KeyType": "HASH" }
+          ],
+          "Projection": { "ProjectionType": "ALL" }
+        }
+      ],
+      "SampleItem": {
+        "user_id": "user-sarpanch-hilsa",
+        "name": "Ramprasad Verma (Sarpanch)",
+        "phone_number": "+919835099001",
+        "role": "SARPANCH",
+        "assigned_cluster_ids": ["nalanda-hilsa"],
+        "panchayat_name": "Hilsa",
+        "district": "Nalanda",
+        "state": "Bihar",
+        "status": "ACTIVE",
+        "created_at": "2026-12-09T09:00:00+05:30"
       }
     }
   ]

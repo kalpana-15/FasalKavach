@@ -56,11 +56,19 @@ def calculate_dew_point(temp_c: float, rh_pct: float) -> float:
     return round((b * alpha) / (a - alpha), 2)
 
 
+_WEATHER_CACHE = {}
+
+
 def fetch_open_meteo_hourly(latitude: float, longitude: float) -> dict:
     """
     Fetches hourly forecast from Open-Meteo (timezone=Asia%2FKolkata, forecast_days=2).
-    Falls back cleanly to deterministic synthetic winter telemetry if offline.
+    Caches per ~1 km grid cell and IST hour so plots in the same village cluster
+    reuse a single API call. Falls back deterministically if offline.
     """
+    cache_key = (round(latitude, 2), round(longitude, 2), _now_ist().strftime("%Y-%m-%d-%H"))
+    if cache_key in _WEATHER_CACHE:
+        return _WEATHER_CACHE[cache_key]
+
     params = urlencode(
         {
             "latitude": round(latitude, 4),
@@ -77,6 +85,7 @@ def fetch_open_meteo_hourly(latitude: float, longitude: float) -> dict:
             payload = json.loads(resp.read().decode("utf-8"))
         if "hourly" in payload and payload["hourly"].get("time"):
             payload["weather_source"] = "open-meteo"
+            _WEATHER_CACHE[cache_key] = payload
             return payload
     except (URLError, TimeoutError, ValueError, OSError):
         pass

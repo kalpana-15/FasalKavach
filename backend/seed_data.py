@@ -276,6 +276,81 @@ SEED_CLUSTER_OFFSETS = [
     },
 ]
 
+SEED_USERS = [
+    {
+        "user_id": "user-admin-01",
+        "name": "System Admin (FPO Lead)",
+        "phone_number": "+919800000001",
+        "role": "ADMIN",
+        "assigned_cluster_ids": [],
+        "panchayat_name": "All Bihar & UP",
+        "district": "Patna",
+        "state": "Bihar",
+        "status": "ACTIVE",
+        "created_at": "2026-12-09T08:00:00+05:30",
+    },
+    {
+        "user_id": "user-sarpanch-hilsa",
+        "name": "Ramprasad Verma (Sarpanch)",
+        "phone_number": "+919835099001",
+        "role": "SARPANCH",
+        "assigned_cluster_ids": ["nalanda-hilsa", "nalanda-rajgir"],
+        "panchayat_name": "Hilsa",
+        "district": "Nalanda",
+        "state": "Bihar",
+        "status": "ACTIVE",
+        "created_at": "2026-12-09T09:00:00+05:30",
+    },
+    {
+        "user_id": "user-sarpanch-pusa",
+        "name": "Devendra Thakur (Sarpanch)",
+        "phone_number": "+919934599002",
+        "role": "SARPANCH",
+        "assigned_cluster_ids": ["samastipur-pusa", "samastipur-dalsinghsarai"],
+        "panchayat_name": "Pusa",
+        "district": "Samastipur",
+        "state": "Bihar",
+        "status": "ACTIVE",
+        "created_at": "2026-12-09T09:15:00+05:30",
+    },
+    {
+        "user_id": "user-farmer-01",
+        "name": "Ramesh Kumar",
+        "phone_number": "+919835011201",
+        "role": "FARMER",
+        "assigned_cluster_ids": ["nalanda-hilsa"],
+        "panchayat_name": "Hilsa",
+        "district": "Nalanda",
+        "state": "Bihar",
+        "status": "ACTIVE",
+        "created_at": "2026-12-10T10:00:00+05:30",
+    },
+    {
+        "user_id": "user-farmer-02",
+        "name": "Birendra Jha",
+        "phone_number": "+919934502210",
+        "role": "FARMER",
+        "assigned_cluster_ids": ["samastipur-pusa"],
+        "panchayat_name": "Pusa",
+        "district": "Samastipur",
+        "state": "Bihar",
+        "status": "ACTIVE",
+        "created_at": "2026-12-11T11:00:00+05:30",
+    },
+    {
+        "user_id": "user-farmer-03",
+        "name": "Vinod Singh",
+        "phone_number": "+919523408819",
+        "role": "FARMER",
+        "assigned_cluster_ids": ["vaishali-hajipur"],
+        "panchayat_name": "Hajipur",
+        "district": "Vaishali",
+        "state": "Bihar",
+        "status": "ACTIVE",
+        "created_at": "2026-12-13T14:20:00+05:30",
+    },
+]
+
 SEED_FEEDBACK_HISTORY = [
     {
         "feedback_id": "fb-001",
@@ -318,10 +393,32 @@ def _to_ddb_decimals(obj):
     return obj
 
 
+def _enrich_seed_plots() -> list:
+    enriched = []
+    for idx, p in enumerate(SEED_PLOTS):
+        item = dict(p)
+        if "registered_by_user_id" not in item:
+            # Show realistic mix of self-registered and Sarpanch proxy-registered plots
+            if idx in (1, 4, 7):
+                item["registered_by_user_id"] = "user-sarpanch-hilsa"
+                item["registered_by_role"] = "SARPANCH"
+                item["registration_mode"] = "PROXY"
+            else:
+                item["registered_by_user_id"] = "user-farmer-01"
+                item["registered_by_role"] = "FARMER"
+                item["registration_mode"] = "SELF"
+        enriched.append(item)
+    return enriched
+
+
 def load_local_db() -> dict:
     if LOCAL_DB_PATH.exists():
         with open(LOCAL_DB_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
+            db = json.load(f)
+        if "FasalKavach_Users" not in db:
+            db["FasalKavach_Users"] = SEED_USERS
+            save_local_db(db)
+        return db
     return seed_local_db()
 
 
@@ -332,7 +429,8 @@ def save_local_db(db: dict) -> None:
 
 def seed_local_db() -> dict:
     db = {
-        "FasalKavach_Plots": SEED_PLOTS,
+        "FasalKavach_Users": SEED_USERS,
+        "FasalKavach_Plots": _enrich_seed_plots(),
         "FasalKavach_ClusterOffsets": SEED_CLUSTER_OFFSETS,
         "FasalKavach_RiskLogs": [],
         "FasalKavach_Feedback": SEED_FEEDBACK_HISTORY,
@@ -345,18 +443,22 @@ def seed_aws_dynamodb() -> None:
     import boto3
 
     dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+    users_table = dynamodb.Table("FasalKavach_Users")
     plots_table = dynamodb.Table("FasalKavach_Plots")
     offsets_table = dynamodb.Table("FasalKavach_ClusterOffsets")
 
-    for plot in SEED_PLOTS:
+    for user in SEED_USERS:
+        users_table.put_item(Item=_to_ddb_decimals(user))
+
+    for plot in _enrich_seed_plots():
         plots_table.put_item(Item=_to_ddb_decimals(plot))
 
     for offset in SEED_CLUSTER_OFFSETS:
         offsets_table.put_item(Item=_to_ddb_decimals(offset))
 
     print(
-        f"[AWS:{AWS_REGION}] Seeded {len(SEED_PLOTS)} plots into FasalKavach_Plots "
-        f"and {len(SEED_CLUSTER_OFFSETS)} clusters into FasalKavach_ClusterOffsets."
+        f"[AWS:{AWS_REGION}] Seeded {len(SEED_USERS)} users, {len(SEED_PLOTS)} plots, "
+        f"and {len(SEED_CLUSTER_OFFSETS)} clusters into DynamoDB."
     )
 
 
@@ -364,7 +466,8 @@ if __name__ == "__main__":
     if MOCK_AWS:
         db = seed_local_db()
         print(
-            f"[MOCK_AWS=true] Seeded {len(db['FasalKavach_Plots'])} plots and "
+            f"[MOCK_AWS=true] Seeded {len(db['FasalKavach_Users'])} users, "
+            f"{len(db['FasalKavach_Plots'])} plots, and "
             f"{len(db['FasalKavach_ClusterOffsets'])} cluster offsets to {LOCAL_DB_PATH}"
         )
     else:
