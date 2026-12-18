@@ -4,14 +4,24 @@ export default {
   theme: {
     extend: {
       fontFamily: {
+        display: ['"Poppins"', '"Noto Sans Devanagari"', "system-ui", "sans-serif"],
         sans: ['"Inter"', '"Noto Sans Devanagari"', "system-ui", "sans-serif"],
-        devanagari: ['"Noto Sans Devanagari"', '"Inter"', "sans-serif"],
+        devanagari: ['"Noto Sans Devanagari"', '"Poppins"', '"Inter"', "sans-serif"],
       },
       colors: {
+        brand: {
+          primary: "#0F5E2E",
+          secondary: "#2E8B57",
+          bg: "#DFF2DB",
+          accent: "#FEC84B",
+          risk: "#E8503E",
+          surface: "#FFF7EB",
+          ink: "#0F2E1A",
+        },
         risk: {
-          safe: "#16A34A",
-          blight: "#D97706",
-          frost: "#DC2626",
+          safe: "#2E8B57",
+          blight: "#FEC84B",
+          frost: "#E8503E",
         },
       },
     },

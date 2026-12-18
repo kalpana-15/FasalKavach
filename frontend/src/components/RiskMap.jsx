@@ -22,7 +22,9 @@ export default function RiskMap({
   pinAdjustMode,
   draftCoords,
   onUpdateDraftCoords,
+  variant = "dark",
 }) {
+  const isLight = variant === "light";
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
   const markersLayerRef = useRef(null);
@@ -179,12 +181,22 @@ export default function RiskMap({
   };
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-      <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={`rounded-2xl overflow-hidden ${
+        isLight
+          ? "bg-white border border-[#E5E7EB] shadow-[0_4px_16px_-6px_rgba(15,46,26,0.08)]"
+          : "bg-slate-900 border border-slate-800 shadow-xl"
+      }`}
+    >
+      <div
+        className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+          isLight ? "border-[#E5E7EB] bg-[#F8FBF9]" : "border-slate-800"
+        }`}
+      >
         <div className="flex items-center gap-2">
-          <MapPin className="w-4 h-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-white">
-            Village Microclimate Risk Map (Bihar &amp; UP Cluster)
+          <MapPin className={`w-4 h-4 ${isLight ? "text-[#2E8B57]" : "text-emerald-400"}`} />
+          <h2 className={`text-sm font-bold ${isLight ? "text-[#0F2E1A]" : "text-white"}`}>
+            Village Microclimate Risk Map
           </h2>
         </div>
 
@@ -194,7 +206,11 @@ export default function RiskMap({
               key={key}
               type="button"
               onClick={() => handleDistrictZoom(key)}
-              className="px-2.5 py-1 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+              className={`px-2.5 py-1 text-xs font-semibold rounded-lg border transition ${
+                isLight
+                  ? "bg-white hover:bg-[#DFF2DB] text-[#0F2E1A] border-[#E5E7EB]"
+                  : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+              }`}
             >
               {key === "ALL" ? "All Districts" : key}
             </button>
@@ -203,21 +219,27 @@ export default function RiskMap({
       </div>
 
       {pinAdjustMode && (
-        <div className="px-4 py-2 bg-sky-950/80 border-b border-sky-700/60 flex items-center gap-2 text-xs text-sky-200">
-          <Crosshair className="w-4 h-4 text-sky-400 shrink-0" />
+        <div className="px-4 py-2 bg-[#DFF2DB] border-b border-[#2E8B57]/20 flex items-center gap-2 text-xs text-[#0F5E2E]">
+          <Crosshair className="w-4 h-4 text-[#2E8B57] shrink-0" />
           <span>
-            <strong>Pin Adjustment Active:</strong> Click anywhere on the map or drag the blue pin
-            to refine the exact farm plot coordinates ({draftCoords?.latitude}, {draftCoords?.longitude}).
+            <strong>Pin Adjustment Active:</strong> Click anywhere on the map or drag the pin
+            ({draftCoords?.latitude}, {draftCoords?.longitude}).
           </span>
         </div>
       )}
 
-      <div ref={mapContainerRef} className="w-full h-[360px] sm:h-[400px] z-0" />
+      <div ref={mapContainerRef} className="w-full h-[340px] sm:h-[380px] z-0" />
 
-      <div className="px-4 py-2.5 bg-slate-950/70 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div
+        className={`px-4 py-2.5 border-t flex flex-wrap items-center justify-between gap-3 text-xs ${
+          isLight
+            ? "bg-[#F8FBF9] border-[#E5E7EB] text-[#475569]"
+            : "bg-slate-950/70 border-slate-800 text-slate-300"
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-4">
           {Object.entries(RISK_META).map(([key, meta]) => (
-            <span key={key} className="inline-flex items-center gap-1.5 text-slate-300">
+            <span key={key} className="inline-flex items-center gap-1.5">
               <span className={`w-2.5 h-2.5 rounded-full ${meta.bg}`} />
               <span>{meta.label}</span>
             </span>

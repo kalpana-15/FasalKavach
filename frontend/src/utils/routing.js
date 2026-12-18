@@ -8,96 +8,80 @@ export function formatPhoneE164(raw = "") {
   return ten ? `+91${ten}` : "";
 }
 
-export function resolvePortRole() {
-  const envRole = (import.meta.env.VITE_APP_ROLE || "").toLowerCase();
-  if (envRole === "farmer" || envRole === "verify" || envRole === "admin") {
-    return envRole;
-  }
-  if (typeof window !== "undefined") {
-    const port = window.location.port;
-    if (port === "5174") return "verify";
-    if (port === "5175") return "admin";
-  }
-  return "farmer";
-}
-
-export function parseRoute(pathname = "/", search = "") {
-  const fixedRole = resolvePortRole();
-  const cleanPath = (pathname || "/").replace(/\/+$/, "") || "/";
-  const params = new URLSearchParams(search || "");
-
-  if (fixedRole === "admin") {
-    return {
-      role: "admin",
-      phoneParam: "",
-      plotParam: params.get("plot") || "",
-      adminTab: params.get("tab") || "map",
-      action: params.get("action") || "",
-    };
-  }
-
-  if (fixedRole === "verify") {
-    return {
-      role: "verify",
-      phoneParam: normalizePhone10(params.get("phone") || ""),
-      plotParam: params.get("plot") || "",
-      adminTab: "map",
-      action: "",
-    };
-  }
-
-  // Farmer app (port 5173)
-  if (cleanPath === "/register" || cleanPath.startsWith("/register/")) {
-    return {
-      role: "farmer",
-      phoneParam: normalizePhone10(params.get("phone") || ""),
-      plotParam: "",
-      farmerTab: "add",
-      action: "",
-    };
-  }
-
-  const phoneMatch = cleanPath.match(/^\/f\/([^/]+)$/);
-  if (phoneMatch) {
-    return {
-      role: "farmer",
-      phoneParam: normalizePhone10(decodeURIComponent(phoneMatch[1])),
-      plotParam: params.get("plot") || "",
-      farmerTab: "home",
-      action: params.get("action") || "",
-    };
-  }
-
-  const viewParam = params.get("view");
-  return {
-    role: "farmer",
-    phoneParam: normalizePhone10(params.get("phone") || ""),
-    plotParam: params.get("plot") || "",
-    farmerTab: viewParam === "onboard" ? "add" : "home",
-    action: params.get("action") || "",
-  };
-}
-
-export function buildPathForRole(role, { phone = "", plotId = "", farmerTab = "home" } = {}) {
-  if (role === "admin") return "/";
-  if (role === "verify") {
-    const ten = normalizePhone10(phone);
-    if (ten) return `/?phone=${encodeURIComponent(ten)}`;
-    if (plotId) return `/?plot=${encodeURIComponent(plotId)}`;
-    return "/";
-  }
-  const ten = normalizePhone10(phone);
-  if (farmerTab === "add") {
-    return ten ? `/register?phone=${encodeURIComponent(ten)}` : "/register";
-  }
-  return ten ? `/f/${encodeURIComponent(ten)}` : "/";
+export function formatDisplayPhone(raw = "") {
+  const ten = normalizePhone10(raw);
+  if (ten.length !== 10) return raw || "";
+  return `+91 ${ten.slice(0, 5)} ${ten.slice(5)}`;
 }
 
 export function getVerifyExternalUrl(phone = "") {
-  const ten = normalizePhone10(phone);
-  const host = typeof window !== "undefined" ? window.location.hostname : "localhost";
-  const protocol = typeof window !== "undefined" ? window.location.protocol : "http:";
-  return ten
-    ? `${protocol}//${host}:5174/?phone=${encodeURIComponent(ten)}`
-    : `${protocol}//${host}:5174/`;
+  const clean = normalizePhone10(phone);
+  if (typeof window !== "undefined" && window.location.port === "5175") {
+    return clean ? `http://localhost:5174/?phone=${clean}` : "http://localhost:5174/";
+  }
+  return clean ? `/verify?phone=${clean}` : "/verify";
+}
+
+export function parseRoute(pathname = "/", search = "") {
+  const cleanPath = (pathname || "/").replace(/\/+$/, "") || "/";
+  const params = new URLSearchParams(search || "");
+
+  // Support dedicated Verify port 5174 and Admin port 5175 if opened directly
+  if (typeof window !== "undefined" && window.location.port === "5174") {
+    return {
+      screen: "verify",
+      phoneParam: normalizePhone10(params.get("phone") || ""),
+      plotParam: params.get("plot") || "",
+    };
+  }
+  if (typeof window !== "undefined" && window.location.port === "5175") {
+    return { screen: "admin", phoneParam: "", plotParam: "" };
+  }
+  if (cleanPath === "/admin") {
+    return { screen: "admin", phoneParam: "", plotParam: "" };
+  }
+
+  if (cleanPath === "/farmer-access") {
+    return { screen: "farmer-access", phoneParam: "", plotParam: "" };
+  }
+  if (cleanPath === "/login") {
+    return { screen: "login", phoneParam: "", plotParam: "" };
+  }
+  if (cleanPath === "/register") {
+    return {
+      screen: "farmer-register",
+      phoneParam: normalizePhone10(params.get("phone") || ""),
+      plotParam: "",
+    };
+  }
+  if (cleanPath === "/farmer/dashboard") {
+    return {
+      screen: "farmer-dashboard",
+      phoneParam: normalizePhone10(params.get("phone") || ""),
+      plotParam: params.get("plot") || "",
+    };
+  }
+  const phoneMatch = cleanPath.match(/^\/f\/([^/]+)$/);
+  if (phoneMatch) {
+    return {
+      screen: "farmer-dashboard",
+      phoneParam: normalizePhone10(decodeURIComponent(phoneMatch[1])),
+      plotParam: params.get("plot") || "",
+    };
+  }
+  if (cleanPath === "/sarpanch/register") {
+    return { screen: "sarpanch-register", phoneParam: "", plotParam: "" };
+  }
+  if (cleanPath === "/sarpanch/dashboard") {
+    return { screen: "sarpanch-dashboard", phoneParam: "", plotParam: "" };
+  }
+  if (cleanPath === "/verify") {
+    return {
+      screen: "verify",
+      phoneParam: normalizePhone10(params.get("phone") || ""),
+      plotParam: params.get("plot") || "",
+    };
+  }
+
+  return { screen: "splash", phoneParam: "", plotParam: "" };
 }

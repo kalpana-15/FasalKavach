@@ -17,11 +17,11 @@ import {
 export function OfflineBanner({ isOnline }) {
   if (isOnline) return null;
   return (
-    <div className="bg-amber-950/90 border-b border-amber-700/60 px-4 py-2 text-xs text-amber-200">
-      <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 text-center">
-        <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+    <div className="bg-[#FFFBEB] border-b border-amber-200 px-4 py-2 text-xs text-[#D97706]">
+      <div className="max-w-5xl mx-auto flex items-center justify-center gap-2 text-center font-semibold">
+        <WifiOff className="w-4 h-4 shrink-0" />
         <span>
-          <strong>Offline Mode:</strong> Cached plots, risk simulator, and local calibration data remain available. Changes are saved on this device.
+          Offline Mode: Saved plots and advisories remain available on this device.
         </span>
       </div>
     </div>
@@ -31,20 +31,20 @@ export function OfflineBanner({ isOnline }) {
 export function UpdateToast({ updateAvailable, onApplyUpdate }) {
   if (!updateAvailable) return null;
   return (
-    <div className="fixed bottom-20 md:bottom-5 right-4 z-50 max-w-sm rounded-2xl bg-slate-900/95 backdrop-blur border border-emerald-500/60 p-3.5 shadow-2xl flex items-center gap-3">
-      <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
-        <RefreshCw className="w-4 h-4 text-emerald-400" />
+    <div className="fixed bottom-20 md:bottom-5 right-4 z-50 max-w-sm rounded-2xl bg-white border border-[#E5E7EB] p-3.5 shadow-lg flex items-center gap-3">
+      <div className="w-9 h-9 rounded-xl bg-[#DFF2DB] text-[#2E8B57] flex items-center justify-center shrink-0">
+        <RefreshCw className="w-4 h-4" />
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-xs font-bold text-white">App update ready</p>
-        <p className="text-[11px] text-slate-400">
-          Reload to get the latest FasalKavach cache &amp; fixes.
+        <p className="text-xs font-bold text-[#0F2E1A]">App update ready</p>
+        <p className="text-[11px] text-[#475569]">
+          Reload for the latest FasalKavach updates.
         </p>
       </div>
       <button
         type="button"
         onClick={onApplyUpdate}
-        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shrink-0 transition"
+        className="min-h-[40px] px-3 rounded-xl bg-[#0F5E2E] hover:bg-[#0F5E2E] text-xs font-bold text-white shrink-0 transition"
       >
         Update
       </button>
@@ -55,20 +55,20 @@ export function UpdateToast({ updateAvailable, onApplyUpdate }) {
 export function InstallBanner({ show, onInstall, onDismiss }) {
   if (!show) return null;
   return (
-    <div className="fixed bottom-20 md:bottom-5 left-4 right-4 md:left-auto md:right-5 md:max-w-sm z-40 rounded-2xl bg-slate-900/95 backdrop-blur border border-emerald-500/50 p-3.5 shadow-2xl flex items-center gap-3">
-      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shrink-0">
+    <div className="fixed bottom-20 md:bottom-5 left-4 right-4 md:left-auto md:right-5 md:max-w-sm z-40 rounded-2xl bg-white border border-[#E5E7EB] p-3.5 shadow-lg flex items-center gap-3">
+      <div className="w-10 h-10 rounded-xl bg-[#0F5E2E] flex items-center justify-center shrink-0">
         <Smartphone className="w-5 h-5 text-white" />
       </div>
       <div className="flex-1 min-w-0">
-        <p className="text-xs font-bold text-white">Install FasalKavach App</p>
-        <p className="text-[11px] text-slate-400">
-          Fast home-screen launch &amp; offline village risk access.
+        <p className="text-xs font-bold text-[#0F2E1A]">Install FasalKavach App</p>
+        <p className="text-[11px] text-[#475569]">
+          Quick home-screen launch &amp; offline village risk access.
         </p>
       </div>
       <button
         type="button"
         onClick={onInstall}
-        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shrink-0 transition"
+        className="inline-flex items-center gap-1 min-h-[40px] px-3 rounded-xl bg-[#0F5E2E] hover:bg-[#0F5E2E] text-xs font-bold text-white shrink-0 transition"
       >
         <Download className="w-3.5 h-3.5" />
         Install
@@ -77,7 +77,7 @@ export function InstallBanner({ show, onInstall, onDismiss }) {
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss install prompt"
-        className="p-1 text-slate-400 hover:text-white transition"
+        className="p-1.5 text-[#475569] hover:text-[#0F2E1A] transition"
       >
         <X className="w-4 h-4" />
       </button>
@@ -88,43 +88,43 @@ export function InstallBanner({ show, onInstall, onDismiss }) {
 export function IosInstallModal({ isOpen, onClose }) {
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-[#0F2E1A]/30 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-4 shadow-xl">
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-white">
+          <h3 className="text-base font-extrabold text-[#0F2E1A]">
             Add FasalKavach to Home Screen
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[#475569] hover:bg-[#DFF2DB]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <ol className="space-y-3 text-xs text-slate-300">
+        <ol className="space-y-3 text-xs text-[#475569]">
           <li className="flex items-start gap-2.5">
-            <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold flex items-center justify-center shrink-0">
+            <span className="w-5 h-5 rounded-full bg-[#DFF2DB] text-[#2E8B57] font-bold flex items-center justify-center shrink-0">
               1
             </span>
             <span>
-              Tap the <Share className="inline w-3.5 h-3.5 text-sky-400 mx-0.5" /> <strong>Share</strong> button in Safari&apos;s toolbar.
+              Tap the <Share className="inline w-3.5 h-3.5 text-[#2E8B57] mx-0.5" /> <strong>Share</strong> button in Safari&apos;s toolbar.
             </span>
           </li>
           <li className="flex items-start gap-2.5">
-            <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold flex items-center justify-center shrink-0">
+            <span className="w-5 h-5 rounded-full bg-[#DFF2DB] text-[#2E8B57] font-bold flex items-center justify-center shrink-0">
               2
             </span>
             <span>
-              Scroll down and tap <PlusSquare className="inline w-3.5 h-3.5 text-emerald-400 mx-0.5" /> <strong>Add to Home Screen</strong>.
+              Scroll down and tap <PlusSquare className="inline w-3.5 h-3.5 text-[#2E8B57] mx-0.5" /> <strong>Add to Home Screen</strong>.
             </span>
           </li>
         </ol>
         <button
           type="button"
           onClick={onClose}
-          className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition"
+          className="w-full min-h-[48px] rounded-xl bg-[#0F5E2E] hover:bg-[#0F5E2E] text-sm font-bold text-white transition"
         >
           Got it
         </button>

@@ -6,6 +6,8 @@ from pathlib import Path
 
 os.environ["MOCK_AWS"] = "true"
 
+from analyze_leaf_photo import triage_leaf_image  # noqa: E402
+from chat_advisor import answer_fasal_salah_chat  # noqa: E402
 from evaluate_frost_risk import (  # noqa: E402
     evaluate_plot_risk,
     query_plots_by_phone,
@@ -144,6 +146,29 @@ def run_all_tests() -> None:
     assert "phone-index" in gsis
     assert gsis["phone-index"]["KeySchema"][0]["AttributeName"] == "phone"
     assert len(query_plots_by_phone("+919835011201")) == 2
+
+    # 6. Multi-turn Fasal Salah chat & regional dialect NLU
+    chat_r1 = answer_fasal_salah_chat(
+        plot=potato_tuber,
+        evaluation=ev_pot,
+        messages=[{"role": "user", "text": "आज पानी दीं?"}],
+        language="bhojpuri",
+    )
+    assert chat_r1["topic"] == "irrigation"
+    assert "सिंचाई" in chat_r1["reply"] or "पानी" in chat_r1["reply"]
+
+    chat_r2 = answer_fasal_salah_chat(
+        plot=potato_tuber,
+        evaluation=ev_pot,
+        messages=[
+            {"role": "user", "text": "आज पानी दीं?"},
+            {"role": "bot", "topic": chat_r1["topic"], "text": chat_r1["reply"]},
+            {"role": "user", "text": "How much?"},
+        ],
+        language="english",
+    )
+    assert chat_r2["topic"] == "irrigation"
+    assert "1 to 1.5 inches" in chat_r2["reply"]
 
     # Re-seed clean local_db.json after test mutations
     seed_local_db()

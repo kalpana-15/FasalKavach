@@ -108,50 +108,50 @@ export default function AdminConsole({
   return (
     <div className="min-h-[calc(100vh-110px)] bg-slate-950 text-slate-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {/* Compact Top KPI Bar (3 Key Numbers Only) */}
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 flex items-center justify-between">
+        {/* Compact Top KPI Bar (2-col mobile, 3-col desktop) */}
+        <section className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
+          <div className="col-span-2 lg:col-span-1 rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Active Frost Alerts
               </p>
-              <p className="text-2xl font-extrabold text-[#DC2626] mt-0.5">
+              <p className="text-2xl font-extrabold text-[#E8503E] mt-0.5">
                 {frostCount}
               </p>
             </div>
-            <div className="w-11 h-11 rounded-xl bg-red-950/70 border border-red-700/50 flex items-center justify-center text-[#DC2626]">
+            <div className="w-11 h-11 rounded-xl bg-[#E8503E]/15 border border-[#E8503E]/40 flex items-center justify-center text-[#E8503E]">
               <ThermometerSnowflake className="w-6 h-6" />
             </div>
           </div>
 
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 flex items-center justify-between">
+          <div className="col-span-2 lg:col-span-1 rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Shared Phones Protected
               </p>
-              <p className="text-2xl font-extrabold text-sky-300 mt-0.5">
+              <p className="text-2xl font-extrabold text-[#FEC84B] mt-0.5">
                 {sharedPhonesProtected}{" "}
                 <span className="text-xs font-medium text-slate-400">
                   ({multiPlotHouseholds} multi-plot)
                 </span>
               </p>
             </div>
-            <div className="w-11 h-11 rounded-xl bg-sky-950/70 border border-sky-700/50 flex items-center justify-center text-sky-400">
+            <div className="w-11 h-11 rounded-xl bg-[#FEC84B]/15 border border-[#FEC84B]/40 flex items-center justify-center text-[#FEC84B]">
               <Users className="w-6 h-6" />
             </div>
           </div>
 
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 flex items-center justify-between">
+          <div className="col-span-2 lg:col-span-1 rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Estimated Crop Value Saved (₹)
               </p>
-              <p className="text-2xl font-extrabold text-[#16A34A] mt-0.5 flex items-center gap-0.5">
+              <p className="text-2xl font-extrabold text-[#2E8B57] mt-0.5 flex items-center gap-0.5">
                 <IndianRupee className="w-5 h-5" />
                 {totalSavingsInr.toLocaleString("en-IN")}
               </p>
             </div>
-            <div className="w-11 h-11 rounded-xl bg-emerald-950/70 border border-emerald-700/50 flex items-center justify-center text-[#16A34A]">
+            <div className="w-11 h-11 rounded-xl bg-[#0F5E2E]/50 border border-[#2E8B57]/50 flex items-center justify-center text-[#DFF2DB]">
               <CheckCircle2 className="w-6 h-6" />
             </div>
           </div>
@@ -175,7 +175,7 @@ export default function AdminConsole({
                     onClick={() => onChangeTab(item.id)}
                     className={`min-h-[48px] px-3.5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2.5 transition text-left ${
                       active
-                        ? "bg-sky-600 text-white shadow"
+                        ? "bg-[#0F5E2E] text-white border border-[#2E8B57]/60 shadow"
                         : "text-slate-300 hover:bg-slate-800 hover:text-white"
                     }`}
                   >
@@ -208,7 +208,7 @@ export default function AdminConsole({
                       onClick={() => onSelectPlot(p.plot_id)}
                       className={`shrink-0 min-h-[48px] flex items-center gap-2 px-3.5 rounded-xl text-xs font-semibold border transition ${
                         isSel
-                          ? "bg-slate-800 border-sky-500 text-white shadow"
+                          ? "bg-[#0F5E2E]/50 border-[#2E8B57] text-white shadow"
                           : "bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800"
                       }`}
                     >
@@ -333,7 +333,7 @@ export default function AdminConsole({
                             {group.plots.length} plot{group.plots.length > 1 ? "s" : ""}
                           </span>
                         </div>
-                        <pre className="text-xs whitespace-pre-wrap font-devanagari text-slate-200 bg-slate-900/90 rounded-lg p-2.5 border border-slate-800 leading-relaxed">
+                        <pre className="text-xs whitespace-pre-wrap break-words font-devanagari text-slate-200 bg-slate-900/90 rounded-lg p-2.5 border border-slate-800 leading-relaxed overflow-x-auto">
                           {group.consolidatedText}
                         </pre>
                         <div className="flex flex-wrap gap-2">
