@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+from urllib.parse import parse_qs, urlparse
 import uuid
 
 from analyze_leaf_photo import triage_leaf_image
@@ -25,6 +26,7 @@ from auth import (
 from evaluate_frost_risk import (
     evaluate_plot_risk,
     group_alerts_by_phone,
+    query_plots_by_phone,
     run_scheduled_4pm_batch,
 )
 from log_farmer_feedback import record_ground_truth
@@ -97,8 +99,20 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"user": user})
                 return
 
-            if self.path == "/api/plots":
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/plots":
                 user = self._get_caller()
+                params = parse_qs(parsed.query)
+                phone_filter = (params.get("phone") or [None])[0]
+                if phone_filter:
+                    matched = filter_plots_for_user(
+                        query_plots_by_phone(phone_filter), user
+                    )
+                    self._send_json(
+                        200, {"plots": matched, "query_index": "phone-index"}
+                    )
+                    return
+
                 db = load_local_db()
                 all_plots = db.get("FasalKavach_Plots", [])
                 visible_plots = filter_plots_for_user(all_plots, user)
@@ -210,11 +224,15 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                     or f"{district.lower().replace(' ', '-')}-{village.lower().replace(' ', '-')}"
                 )
 
-                auth_meta = authorize_plot_creation(user, body, cluster_id)
+                auth_payload = dict(body)
+                if "phone_number" not in auth_payload and body.get("phone"):
+                    auth_payload["phone_number"] = body["phone"]
+                auth_meta = authorize_plot_creation(user, auth_payload, cluster_id)
 
                 new_plot = {
                     "plot_id": f"plot-{uuid.uuid4().hex[:6]}",
                     "farmer_name": body["farmer_name"],
+                    "phone": auth_meta["phone_number"],
                     "phone_number": auth_meta["phone_number"],
                     "village": village,
                     "district": district,

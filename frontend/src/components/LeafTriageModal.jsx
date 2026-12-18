@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Camera, Upload, Volume2, X, Sparkles, CheckCircle2, AlertTriangle } from "lucide-react";
 import { analyzeLeafPhoto } from "../services/api";
+import { speakVoiceText, stopVoicePlayback } from "../utils/voice";
 
 const DEMO_SAMPLES = [
   {
@@ -23,13 +24,30 @@ const DEMO_SAMPLES = [
   },
 ];
 
-export default function LeafTriageModal({ isOpen, onClose, defaultCrop = "Potato" }) {
+export default function LeafTriageModal({
+  isOpen,
+  onClose,
+  defaultCrop = "Potato",
+  farmerPov = false,
+  onTriageComplete,
+}) {
   const [cropType, setCropType] = useState(defaultCrop);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [fileMeta, setFileMeta] = useState({ name: "", type: "image/jpeg", base64: "" });
   const [loading, setLoading] = useState(false);
   const [verdict, setVerdict] = useState(null);
   const [speaking, setSpeaking] = useState(false);
+
+  useEffect(() => {
+    setCropType(defaultCrop);
+  }, [defaultCrop]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopVoicePlayback();
+      setSpeaking(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -59,70 +77,140 @@ export default function LeafTriageModal({ isOpen, onClose, defaultCrop = "Potato
       demoHint,
     });
     setVerdict(res);
+    onTriageComplete?.({
+      ...res,
+      id: `tri-${Date.now()}`,
+      previewUrl: demoHint ? null : previewUrl,
+      analyzedAt: new Date().toISOString(),
+    });
     setLoading(false);
   };
 
   const speakVerdict = () => {
     if (!verdict) return;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      if (speaking) {
-        setSpeaking(false);
-        return;
-      }
-      const text = verdict.verdict_lines_hi.join(" ");
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "hi-IN";
-      u.rate = 0.94;
-      u.onend = () => setSpeaking(false);
-      u.onerror = () => setSpeaking(false);
-      setSpeaking(true);
-      window.speechSynthesis.speak(u);
+    if (speaking) {
+      stopVoicePlayback();
+      setSpeaking(false);
+      return;
     }
+    setSpeaking(true);
+    speakVoiceText(verdict.verdict_lines_hi.join(" "), {
+      dialect: "hindi",
+      onEnd: () => setSpeaking(false),
+    });
   };
 
+  const isLight = farmerPov;
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Camera className="w-5 h-5 text-emerald-400" />
+    <div
+      className={`fixed inset-0 z-50 backdrop-blur-sm flex items-center justify-center p-4 ${
+        isLight ? "bg-[#14532D]/25" : "bg-slate-950/80"
+      }`}
+    >
+      <div
+        className={`rounded-3xl max-w-xl w-full shadow-2xl overflow-hidden ${
+          isLight
+            ? "bg-white text-[#1E293B]"
+            : "bg-slate-900 border border-slate-700 text-white"
+        }`}
+      >
+        <div
+          className={`px-5 py-4 border-b flex items-center justify-between ${
+            isLight ? "border-[#E5EBE7]" : "border-slate-800"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                isLight ? "bg-[#F0F5F2] text-[#14532D]" : "bg-emerald-500/15 text-emerald-400"
+              }`}
+            >
+              <Camera className="w-5 h-5" />
+            </div>
             <div>
-              <h3 className="text-sm font-bold text-white">
-                Photo-Based Leaf Blight Triage (Amazon Bedrock Vision)
+              <h3
+                className={`text-base font-extrabold font-devanagari ${
+                  isLight ? "text-[#1E293B]" : "text-white"
+                }`}
+              >
+                {farmerPov
+                  ? "पत्ता जांच · Crop Leaf Check"
+                  : "Photo-Based Leaf Blight Triage (Amazon Bedrock Vision)"}
               </h3>
-              <p className="text-[11px] text-slate-400">
-                Distinguishes Late Blight vs. Radiative Frost Burn vs. Healthy Leaf
+              <p className={`text-xs ${isLight ? "text-slate-600" : "text-slate-400"}`}>
+                {farmerPov
+                  ? "पत्ती की फोटो से झुलसा रोग या पाला की पहचान करें"
+                  : "Distinguishes Late Blight vs. Radiative Frost Burn vs. Healthy Leaf"}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            aria-label="Close Leaf Triage"
+            className={`min-w-[48px] min-h-[48px] flex items-center justify-center rounded-xl transition ${
+              isLight
+                ? "text-slate-500 hover:text-[#14532D] hover:bg-[#F0F5F2]"
+                : "text-slate-400 hover:text-white hover:bg-slate-800"
+            }`}
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="text-xs text-slate-300 font-medium">Crop Type:</label>
-            <select
-              value={cropType}
-              onChange={(e) => setCropType(e.target.value)}
-              className="rounded-lg bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs text-white"
+          {/* Crop selector */}
+          <div className="space-y-2">
+            <label
+              className={`block text-sm font-bold ${
+                isLight ? "text-[#1E293B]" : "text-slate-300"
+              }`}
             >
-              <option value="Potato">Potato (आलू)</option>
-              <option value="Tomato">Tomato (टमाटर)</option>
-            </select>
+              Crop · फसल चुनें
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { id: "Potato", label: "Potato (आलू)" },
+                { id: "Tomato", label: "Tomato (टमाटर)" },
+                { id: "Mustard", label: "Mustard (सरसों)" },
+                { id: "Peas", label: "Peas (मटर)" },
+              ].map((c) => {
+                const active = cropType === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCropType(c.id)}
+                    className={`min-h-[44px] px-2.5 rounded-xl text-xs font-bold font-devanagari transition ${
+                      isLight
+                        ? active
+                          ? "bg-[#14532D] text-white shadow-sm"
+                          : "bg-[#F0F5F2] text-[#1E293B] hover:bg-[#E2EDE6]"
+                        : active
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-950 border border-slate-700 text-slate-300"
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Upload box */}
-          <label className="block border-2 border-dashed border-slate-700 hover:border-emerald-500/60 rounded-xl p-4 text-center cursor-pointer bg-slate-950/60 transition">
+          {/* Upload / Camera box */}
+          <label
+            className={`block border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition ${
+              isLight
+                ? "border-[#166534]/30 hover:border-[#14532D] bg-[#F0F5F2]"
+                : "border-slate-700 hover:border-emerald-500/60 bg-slate-950/60"
+            }`}
+          >
             <input
               type="file"
               accept="image/*"
+              capture="environment"
               onChange={handleFileChange}
               className="hidden"
             />
@@ -131,18 +219,40 @@ export default function LeafTriageModal({ isOpen, onClose, defaultCrop = "Potato
                 <img
                   src={previewUrl}
                   alt="Uploaded leaf preview"
-                  className="max-h-44 mx-auto rounded-lg object-contain border border-slate-800"
+                  className={`max-h-48 mx-auto rounded-xl object-contain ${
+                    isLight ? "shadow-sm" : "border border-slate-800"
+                  }`}
                 />
-                <div className="text-xs text-emerald-300">{fileMeta.name}</div>
+                <div
+                  className={`text-xs font-semibold ${
+                    isLight ? "text-[#166534]" : "text-emerald-300"
+                  }`}
+                >
+                  {fileMeta.name} · Tap to change photo
+                </div>
               </div>
             ) : (
-              <div className="py-3 space-y-1.5">
-                <Upload className="w-7 h-7 text-emerald-400 mx-auto" />
-                <div className="text-xs font-semibold text-white">
-                  Click to upload Potato or Tomato leaf photo
+              <div className="py-3 space-y-2">
+                <div
+                  className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
+                    isLight ? "bg-white text-[#14532D] shadow-sm" : "text-emerald-400"
+                  }`}
+                >
+                  <Upload className="w-6 h-6" />
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  JPEG or PNG · Or use a quick sample preset below for live demo
+                <div
+                  className={`text-sm font-bold ${
+                    isLight ? "text-[#1E293B]" : "text-white"
+                  }`}
+                >
+                  {farmerPov
+                    ? "Take Photo or Upload Leaf Image"
+                    : "Click to upload crop leaf photo"}
+                </div>
+                <div className={`text-xs ${isLight ? "text-slate-600" : "text-slate-400"}`}>
+                  {farmerPov
+                    ? "पत्ती की साफ फोटो चुनें (JPEG या PNG)"
+                    : "JPEG or PNG · Or use a quick sample preset below for live demo"}
                 </div>
               </div>
             )}
@@ -153,49 +263,76 @@ export default function LeafTriageModal({ isOpen, onClose, defaultCrop = "Potato
               type="button"
               onClick={() => runTriage("")}
               disabled={loading}
-              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition"
+              className={`w-full min-h-[50px] py-2.5 rounded-2xl text-sm sm:text-base font-extrabold text-white transition ${
+                isLight
+                  ? "bg-[#14532D] hover:bg-[#166534] shadow-sm"
+                  : "bg-emerald-600 hover:bg-emerald-500"
+              }`}
             >
-              {loading ? "Analyzing Leaf with Bedrock Vision..." : "Analyze Uploaded Leaf Photo"}
+              {loading
+                ? farmerPov
+                  ? "जांच हो रही है..."
+                  : "Analyzing Leaf with Bedrock Vision..."
+                : farmerPov
+                ? "पत्ती की जांच करें · Check Leaf"
+                : "Analyze Uploaded Leaf Photo"}
             </button>
           )}
 
-          {/* Quick Demo Sample Buttons */}
-          <div>
-            <div className="text-[11px] text-slate-400 mb-1.5">Quick Demo Presets:</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {DEMO_SAMPLES.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => {
-                    setCropType(s.crop);
-                    runTriage(s.hint, s.crop);
-                  }}
-                  className="text-left p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200 transition"
-                >
-                  <div className="font-semibold text-emerald-300">{s.crop}</div>
-                  <div className="mt-0.5 text-slate-300">{s.label}</div>
-                </button>
-              ))}
+          {!farmerPov && (
+            <div>
+              <div className="text-[11px] text-slate-400 mb-1.5">Quick Demo Presets:</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {DEMO_SAMPLES.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      setCropType(s.crop);
+                      runTriage(s.hint, s.crop);
+                    }}
+                    className="text-left p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200 transition"
+                  >
+                    <div className="font-semibold text-emerald-300">{s.crop}</div>
+                    <div className="mt-0.5 text-slate-300">{s.label}</div>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Verdict */}
           {verdict && (
-            <div className="rounded-xl bg-slate-950 border border-slate-700 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+            <div
+              className={`rounded-2xl p-4 space-y-3 ${
+                isLight
+                  ? "bg-[#F0F5F2]"
+                  : "bg-slate-950 border border-slate-700"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
                   {verdict.diagnosis === "HEALTHY" ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                    <CheckCircle2 className="w-6 h-6 text-[#16A34A] shrink-0" />
                   ) : (
-                    <AlertTriangle className="w-5 h-5 text-amber-400" />
+                    <AlertTriangle
+                      className={`w-6 h-6 shrink-0 ${
+                        verdict.diagnosis === "FROST_BURN"
+                          ? "text-[#DC2626]"
+                          : "text-[#D97706]"
+                      }`}
+                    />
                   )}
                   <div>
-                    <div className="text-sm font-bold text-white font-devanagari">
+                    <div
+                      className={`text-base font-extrabold font-devanagari ${
+                        isLight ? "text-[#1E293B]" : "text-white"
+                      }`}
+                    >
                       {verdict.diagnosis_label_hi}
                     </div>
-                    <div className="text-[11px] text-slate-400">
-                      {verdict.diagnosis_label_en} · Confidence {verdict.confidence_pct}%
+                    <div className={`text-xs ${isLight ? "text-slate-600" : "text-slate-400"}`}>
+                      {verdict.diagnosis_label_en} · {verdict.confidence_pct}% match
                     </div>
                   </div>
                 </div>
@@ -203,25 +340,42 @@ export default function LeafTriageModal({ isOpen, onClose, defaultCrop = "Potato
                 <button
                   type="button"
                   onClick={speakVerdict}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white"
+                  className={`inline-flex items-center gap-1.5 px-4 min-h-[48px] rounded-xl text-xs font-bold text-white transition ${
+                    isLight
+                      ? speaking
+                        ? "bg-[#DC2626]"
+                        : "bg-[#14532D] hover:bg-[#166534]"
+                      : "bg-emerald-600 hover:bg-emerald-500"
+                  }`}
                 >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  {speaking ? "Stop Audio" : "Play Hindi Verdict"}
+                  <Volume2 className="w-4 h-4" />
+                  {speaking ? "Stop Audio" : "Listen · सुनें"}
                 </button>
               </div>
 
-              <ul className="space-y-1.5 text-xs text-slate-100 font-devanagari">
+              <ul className="space-y-2 text-sm font-devanagari">
                 {verdict.verdict_lines_hi.map((line, i) => (
-                  <li key={i} className="flex items-start gap-2 bg-slate-900/90 p-2 rounded-lg">
-                    <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <li
+                    key={i}
+                    className={`flex items-start gap-2 p-3 rounded-xl ${
+                      isLight ? "bg-white text-[#1E293B]" : "bg-slate-900/90 text-slate-100"
+                    }`}
+                  >
+                    <Sparkles
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        isLight ? "text-[#166534]" : "text-emerald-400"
+                      }`}
+                    />
                     <span>{line}</span>
                   </li>
                 ))}
               </ul>
 
-              <div className="text-[10px] text-slate-400">
-                Model: {verdict.model_used} · Polly Kajal SSML ready
-              </div>
+              {!farmerPov && (
+                <div className="text-[10px] text-slate-400">
+                  Model: {verdict.model_used} · Polly Kajal SSML ready
+                </div>
+              )}
             </div>
           )}
         </div>

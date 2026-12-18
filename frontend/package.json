@@ -4,7 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 5173 --strictPort",
+    "dev:farmer": "vite --port 5173 --strictPort",
+    "dev:verify": "vite --port 5174 --strictPort",
+    "dev:admin": "vite --port 5175 --strictPort",
     "build": "vite build",
     "preview": "vite preview"
   },

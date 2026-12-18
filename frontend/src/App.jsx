@@ -1,67 +1,242 @@
-import React, { useEffect, useState } from "react";
-import {
-  Shield,
-  Camera,
-  ThermometerSnowflake,
-  CloudFog,
-  CheckCircle2,
-  Clock,
-  Server,
-} from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   INITIAL_CLUSTER_OFFSETS,
   INITIAL_FEEDBACK_HISTORY,
   INITIAL_MOCK_PLOTS,
 } from "./data/mockPlots";
-import RiskMap from "./components/RiskMap";
-import PlotTelemetryCard from "./components/PlotTelemetryCard";
-import OnboardingForm from "./components/OnboardingForm";
-import WeatherSimulator from "./components/WeatherSimulator";
-import CalibrationLog from "./components/CalibrationLog";
+import TopRoleBar from "./components/TopRoleBar";
+import FarmerMode from "./components/farmer/FarmerMode";
+import MorningCheck from "./components/morning/MorningCheck";
+import AdminConsole from "./components/admin/AdminConsole";
 import LeafTriageModal from "./components/LeafTriageModal";
+import {
+  InstallBanner,
+  IosInstallModal,
+  OfflineBanner,
+  UpdateToast,
+} from "./components/PWAChrome";
+import { usePWA } from "./pwa/usePWA";
+import {
+  buildPathForRole,
+  normalizePhone10,
+  parseRoute,
+} from "./utils/routing";
+import { stopVoicePlayback } from "./utils/voice";
+
+const STORAGE_KEY = "fasalkavach_pwa_state_v1";
+const PHONE_STORAGE_KEY = "fasalkavach_farmer_phone_v3";
+
+const INITIAL_TRIAGE_HISTORY = [
+  {
+    id: "tri-seed-1",
+    crop_type: "Potato",
+    diagnosis: "LATE_BLIGHT",
+    diagnosis_label_hi: "झुलसा रोग (Late Blight)",
+    diagnosis_label_en: "Early Late Blight Lesions",
+    confidence_pct: 91,
+    verdict_lines_hi: [
+      "पत्तियों के किनारों पर गहरे भूरे-काले पानी जैसे धब्बे झुलसा रोग के शुरुआती लक्षण हैं।",
+      "कल सुबह कोहरा छंटने के बाद मैनकोज़ेब (Mancozeb 75% WP, 2 ग्राम/लीटर) का छिड़काव करें।",
+    ],
+    analyzedAt: "2026-12-17T08:20:00+05:30",
+  },
+  {
+    id: "tri-seed-2",
+    crop_type: "Tomato",
+    diagnosis: "FROST_BURN",
+    diagnosis_label_hi: "पाला चोट (Frost Burn)",
+    diagnosis_label_en: "Radiative Frost Cell Damage",
+    confidence_pct: 89,
+    verdict_lines_hi: [
+      "ऊपरी पत्तियों का झुलसा हुआ, मुड़ा और मुरझाया रंग रात के पाले से कोशिका जमने का संकेत है।",
+      "आज शाम 7 बजे से पहले हल्की सिंचाई करें ताकि मिट्टी का तापमान बना रहे।",
+    ],
+    analyzedAt: "2026-12-17T07:45:00+05:30",
+  },
+];
+
+function loadPersistedState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.plots) || parsed.plots.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function loadSavedPhone(routePhone) {
+  if (routePhone) return routePhone;
+  try {
+    const saved = localStorage.getItem(PHONE_STORAGE_KEY);
+    const clean = normalizePhone10(saved || "");
+    if (clean.length === 10) return clean;
+  } catch {
+    // ignore
+  }
+  return "";
+}
 
 export default function App() {
-  const [plots, setPlots] = useState(INITIAL_MOCK_PLOTS);
-  const [clusterOffsets, setClusterOffsets] = useState(INITIAL_CLUSTER_OFFSETS);
-  const [feedbackHistory, setFeedbackHistory] = useState(INITIAL_FEEDBACK_HISTORY);
-  const [selectedPlotId, setSelectedPlotId] = useState(INITIAL_MOCK_PLOTS[0].plot_id);
-  const [pinAdjustMode, setPinAdjustMode] = useState(false);
-  const [draftCoords, setDraftCoords] = useState({ latitude: 25.3182, longitude: 85.2804 });
-  const [leafModalOpen, setLeafModalOpen] = useState(false);
-  const [backendConnected, setBackendConnected] = useState(false);
+  const initialRoute = parseRoute(window.location.pathname, window.location.search);
+  const persisted = loadPersistedState();
 
-  // Optionally sync with local Python server if running at VITE_API_BASE_URL
+  const [role, setRole] = useState(initialRoute.role);
+  const [routePhone, setRoutePhone] = useState(initialRoute.phoneParam);
+  const [routePlotId, setRoutePlotId] = useState(initialRoute.plotParam);
+  const [farmerTab, setFarmerTab] = useState(initialRoute.farmerTab || "home");
+  const [adminTab, setAdminTab] = useState(initialRoute.adminTab || "map");
+
+  const [plots, setPlots] = useState(() => persisted?.plots || INITIAL_MOCK_PLOTS);
+  const [clusterOffsets, setClusterOffsets] = useState(
+    () => persisted?.clusterOffsets || INITIAL_CLUSTER_OFFSETS
+  );
+  const [feedbackHistory, setFeedbackHistory] = useState(
+    () => persisted?.feedbackHistory || INITIAL_FEEDBACK_HISTORY
+  );
+  const [triageHistory, setTriageHistory] = useState(
+    () => persisted?.triageHistory || INITIAL_TRIAGE_HISTORY
+  );
+  const [selectedPlotId, setSelectedPlotId] = useState(
+    () => persisted?.selectedPlotId || INITIAL_MOCK_PLOTS[0].plot_id
+  );
+  const [farmerPhone, setFarmerPhone] = useState(() =>
+    loadSavedPhone(initialRoute.phoneParam)
+  );
+  const [leafModalOpen, setLeafModalOpen] = useState(
+    initialRoute.action === "triage"
+  );
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+
+  const pwa = usePWA();
+
+  // Persist app state locally for offline PWA continuity
   useEffect(() => {
-    const apiBase = import.meta.env.VITE_API_BASE_URL;
-    if (!apiBase) return;
-    fetch(`${apiBase}/api/health`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data?.status === "ok") setBackendConnected(true);
-      })
-      .catch(() => setBackendConnected(false));
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          plots,
+          clusterOffsets,
+          feedbackHistory,
+          triageHistory,
+          selectedPlotId,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [plots, clusterOffsets, feedbackHistory, triageHistory, selectedPlotId]);
+
+  useEffect(() => {
+    try {
+      const clean = normalizePhone10(farmerPhone);
+      if (clean.length === 10) {
+        localStorage.setItem(PHONE_STORAGE_KEY, clean);
+      } else {
+        localStorage.removeItem(PHONE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [farmerPhone]);
+
+  // Browser back/forward navigation support
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseRoute(window.location.pathname, window.location.search);
+      setRole(next.role);
+      setRoutePhone(next.phoneParam);
+      setRoutePlotId(next.plotParam);
+      if (next.phoneParam) setFarmerPhone(next.phoneParam);
+      if (next.farmerTab) setFarmerTab(next.farmerTab);
+      if (next.adminTab) setAdminTab(next.adminTab);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const selectedPlot = plots.find((p) => p.plot_id === selectedPlotId) || plots[0];
-  const selectedClusterOffset = clusterOffsets.find(
-    (c) => c.cluster_id === selectedPlot?.cluster_id
+  const navigateToRole = useCallback(
+    (nextRole, opts = {}) => {
+      const targetPhone = opts.phone ?? farmerPhone;
+      const targetPlotId = opts.plotId ?? selectedPlotId;
+      const nextUrl = buildPathForRole(nextRole, {
+        phone: targetPhone,
+        plotId: targetPlotId,
+      });
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.pushState({}, "", nextUrl);
+      }
+      setRole(nextRole);
+      setRoutePhone(normalizePhone10(targetPhone));
+      setRoutePlotId(opts.plotId || "");
+      if (nextRole === "farmer") {
+        setFarmerTab(opts.farmerTab || "home");
+      }
+      if (nextRole === "admin" && opts.adminTab) {
+        setAdminTab(opts.adminTab);
+      }
+    },
+    [farmerPhone, selectedPlotId]
   );
-  const sharedPhoneCount = plots.filter(
-    (p) => p.phone_number === selectedPlot?.phone_number
-  ).length;
 
-  const frostCount = plots.filter(
-    (p) => p.evaluation?.risk_level === "CRITICAL_FROST"
-  ).length;
-  const blightCount = plots.filter(
-    (p) => p.evaluation?.risk_level === "BLIGHT_WATCH"
-  ).length;
-  const safeCount = plots.filter((p) => p.evaluation?.risk_level === "SAFE").length;
+  const handleChangeFarmerTab = useCallback(
+    (nextTab) => {
+      setFarmerTab(nextTab);
+      if (role === "farmer") {
+        const nextUrl = buildPathForRole("farmer", {
+          phone: normalizePhone10(farmerPhone).length === 10 ? farmerPhone : "",
+          farmerTab: nextTab,
+        });
+        if (window.location.pathname + window.location.search !== nextUrl) {
+          window.history.pushState({}, "", nextUrl);
+        }
+      }
+    },
+    [role, farmerPhone]
+  );
+
+  const handleChangeFarmerPhone = (tenDigits, targetTab = farmerTab) => {
+    const clean = normalizePhone10(tenDigits);
+    setFarmerPhone(clean);
+    if (role === "farmer") {
+      const nextUrl = buildPathForRole("farmer", {
+        phone: clean.length === 10 ? clean : "",
+        farmerTab: targetTab,
+      });
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.replaceState({}, "", nextUrl);
+      }
+    }
+  };
+
+  // Handle Farmer PWA root "/": if user has no phone saved, show onboarding/welcome cleanly
+  const handleResetFarmerSession = useCallback(() => {
+    stopVoicePlayback();
+    setFarmerPhone("");
+    setRoutePhone("");
+    setFarmerTab("home");
+    try {
+      localStorage.removeItem(PHONE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    if (role === "farmer" && window.location.pathname !== "/") {
+      window.history.pushState({}, "", "/");
+    }
+  }, [role]);
+
+  const selectedPlot =
+    plots.find((p) => p.plot_id === selectedPlotId) || plots[0];
 
   const handleEvaluationComplete = (plotId, evaluation, dialect) => {
     setPlots((prev) =>
       prev.map((p) =>
-        p.plot_id === plotId ? { ...p, dialect: dialect || p.dialect, evaluation } : p
+        p.plot_id === plotId
+          ? { ...p, dialect: dialect || p.dialect, evaluation }
+          : p
       )
     );
   };
@@ -88,22 +263,17 @@ export default function App() {
     setSelectedPlotId(newPlot.plot_id);
   };
 
-  const handleFeedbackRecorded = ({ feedback, cluster_offset }) => {
-    setFeedbackHistory((prev) => [feedback, ...prev]);
-    setClusterOffsets((prev) =>
-      prev.map((c) => (c.cluster_id === cluster_offset.cluster_id ? cluster_offset : c))
-    );
-    // Reflect updated delta_local on plots in that cluster
+  const applyClusterDeltaToPlots = (clusterId, newDelta) => {
     setPlots((prev) =>
       prev.map((p) =>
-        p.cluster_id === cluster_offset.cluster_id && p.evaluation
+        p.cluster_id === clusterId && p.evaluation
           ? {
               ...p,
               evaluation: {
                 ...p.evaluation,
-                delta_local: cluster_offset.delta_local,
+                delta_local: newDelta,
                 adjusted_t_min: Number(
-                  ((p.evaluation.raw_t_min ?? 4) + cluster_offset.delta_local).toFixed(2)
+                  ((p.evaluation.raw_t_min ?? 4) + newDelta).toFixed(2)
                 ),
               },
             }
@@ -112,162 +282,140 @@ export default function App() {
     );
   };
 
+  const handleFeedbackRecorded = ({ feedback, cluster_offset }) => {
+    setFeedbackHistory((prev) => [feedback, ...prev]);
+    setClusterOffsets((prev) =>
+      prev.map((c) =>
+        c.cluster_id === cluster_offset.cluster_id ? cluster_offset : c
+      )
+    );
+    applyClusterDeltaToPlots(
+      cluster_offset.cluster_id,
+      cluster_offset.delta_local
+    );
+  };
+
+  const handleAdjustClusterDelta = (clusterId, step) => {
+    let nextDelta = 0;
+    setClusterOffsets((prev) =>
+      prev.map((c) => {
+        if (c.cluster_id !== clusterId) return c;
+        nextDelta =
+          step === null
+            ? 0
+            : Number(
+                Math.max(-2.0, Math.min(2.0, Number(c.delta_local || 0) + step)).toFixed(2)
+              );
+        return {
+          ...c,
+          delta_local: nextDelta,
+          updated_at: new Date().toISOString(),
+        };
+      })
+    );
+    applyClusterDeltaToPlots(clusterId, nextDelta);
+  };
+
+  const handleTriageComplete = (record) => {
+    setTriageHistory((prev) => [record, ...prev]);
+  };
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-950/50">
-              <Shield className="w-6 h-6 text-white" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
-                  FasalKavach
-                </h1>
-                <span className="text-base font-bold text-emerald-400 font-devanagari">
-                  फसलकवच
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Pre-Sunset Microclimate Frost (Pala) &amp; Late Blight Early-Warning · North India
-              </p>
-            </div>
-          </div>
+    <div
+      className={
+        role === "admin"
+          ? "min-h-screen bg-slate-950 text-slate-100"
+          : "min-h-screen bg-[#F4F6F5] text-[#1E293B]"
+      }
+    >
+      <TopRoleBar
+        role={role}
+        isOnline={pwa.isOnline}
+        canInstall={pwa.canInstall}
+        isInstalled={pwa.isInstalled}
+        onPromptInstall={pwa.promptInstall}
+        showLogout={role === "farmer" && normalizePhone10(farmerPhone).length === 10}
+        onLogout={handleResetFarmerSession}
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Risk Counts */}
-            <div className="hidden md:flex items-center gap-1.5 mr-1">
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-950/70 border border-red-700/60 text-xs font-bold text-red-300">
-                <ThermometerSnowflake className="w-3.5 h-3.5" />
-                {frostCount} Frost
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-700/60 text-xs font-bold text-amber-300">
-                <CloudFog className="w-3.5 h-3.5" />
-                {blightCount} Blight
-              </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-950/70 border border-emerald-700/60 text-xs font-bold text-emerald-300">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                {safeCount} Safe
-              </span>
-            </div>
+      <OfflineBanner isOnline={pwa.isOnline} />
 
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-[11px] text-slate-300">
-              <Clock className="w-3.5 h-3.5 text-emerald-400" />
-              4:00 PM IST Trigger
-            </span>
+      {role === "farmer" && (
+        <FarmerMode
+          plots={plots}
+          clusterOffsets={clusterOffsets}
+          selectedPlotId={selectedPlotId}
+          onSelectPlot={setSelectedPlotId}
+          farmerPhone={farmerPhone}
+          onChangeFarmerPhone={handleChangeFarmerPhone}
+          onResetFarmerSession={handleResetFarmerSession}
+          activeTab={farmerTab}
+          onChangeTab={handleChangeFarmerTab}
+          onOpenLeafTriage={() => setLeafModalOpen(true)}
+          onPlotCreated={handlePlotCreated}
+        />
+      )}
 
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-[11px] text-slate-300">
-              <Server className="w-3.5 h-3.5 text-sky-400" />
-              {backendConnected ? "Local Lambda API" : "MOCK_AWS=true (ap-south-1)"}
-            </span>
+      {role === "verify" && (
+        <MorningCheck
+          plots={plots}
+          clusterOffsets={clusterOffsets}
+          routePhone={routePhone}
+          routePlotId={routePlotId}
+          selectedPlotId={selectedPlotId}
+          farmerPhone={farmerPhone}
+          onFeedbackRecorded={handleFeedbackRecorded}
+        />
+      )}
 
-            <button
-              type="button"
-              onClick={() => setLeafModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow transition"
-            >
-              <Camera className="w-4 h-4" />
-              Leaf Blight Photo Triage
-            </button>
-          </div>
-        </div>
-      </header>
+      {role === "admin" && (
+        <AdminConsole
+          plots={plots}
+          clusterOffsets={clusterOffsets}
+          feedbackHistory={feedbackHistory}
+          triageHistory={triageHistory}
+          selectedPlotId={selectedPlotId}
+          onSelectPlot={setSelectedPlotId}
+          activeTab={adminTab}
+          onChangeTab={setAdminTab}
+          onEvaluationComplete={handleEvaluationComplete}
+          onPlotCreated={handlePlotCreated}
+          onFeedbackRecorded={handleFeedbackRecorded}
+          onAdjustClusterDelta={handleAdjustClusterDelta}
+          onOpenLeafTriage={() => setLeafModalOpen(true)}
+          onOpenMorningCheck={(phone) =>
+            navigateToRole("verify", { phone })
+          }
+        />
+      )}
 
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-6">
-        {/* Quick Plot Selector Strip */}
-        <section className="flex items-center gap-2 overflow-x-auto pb-1">
-          {plots.map((p) => {
-            const r = p.evaluation?.risk_level || "SAFE";
-            const isSel = p.plot_id === selectedPlotId;
-            const dotColor =
-              r === "CRITICAL_FROST"
-                ? "bg-red-500"
-                : r === "BLIGHT_WATCH"
-                ? "bg-amber-500"
-                : "bg-green-500";
-            return (
-              <button
-                key={p.plot_id}
-                type="button"
-                onClick={() => setSelectedPlotId(p.plot_id)}
-                className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
-                  isSel
-                    ? "bg-slate-800 border-emerald-500 text-white shadow"
-                    : "bg-slate-900/70 border-slate-800 text-slate-300 hover:bg-slate-800"
-                }`}
-              >
-                <span className={`w-2 h-2 rounded-full ${dotColor}`} />
-                <span className="font-semibold">{p.farmer_name}</span>
-                <span className="text-slate-400">
-                  {p.crop_type} · {p.village}
-                </span>
-              </button>
-            );
-          })}
-        </section>
+      <InstallBanner
+        show={
+          role !== "verify" &&
+          pwa.hasNativePrompt &&
+          !pwa.isInstalled &&
+          !installBannerDismissed
+        }
+        onInstall={pwa.promptInstall}
+        onDismiss={() => setInstallBannerDismissed(true)}
+      />
 
-        {/* Module 1: Map + Plot Telemetry Card */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-6">
-            <RiskMap
-              plots={plots}
-              selectedPlotId={selectedPlotId}
-              onSelectPlot={setSelectedPlotId}
-              pinAdjustMode={pinAdjustMode}
-              draftCoords={draftCoords}
-              onUpdateDraftCoords={setDraftCoords}
-            />
-          </div>
-          <div className="lg:col-span-6">
-            <PlotTelemetryCard
-              plot={selectedPlot}
-              clusterOffset={selectedClusterOffset}
-              sharedPhoneCount={sharedPhoneCount}
-            />
-          </div>
-        </section>
+      <UpdateToast
+        updateAvailable={pwa.updateAvailable}
+        onApplyUpdate={pwa.applyUpdate}
+      />
 
-        {/* Module 3 (Demo Centerpiece): Live Weather Simulator */}
-        <section>
-          <WeatherSimulator
-            selectedPlot={selectedPlot}
-            allPlots={plots}
-            clusterOffsets={clusterOffsets}
-            onEvaluationComplete={handleEvaluationComplete}
-          />
-        </section>
-
-        {/* Module 2 & Module 4: Onboarding + Calibration Log */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-6">
-            <OnboardingForm
-              allPlots={plots}
-              clusterOffsets={clusterOffsets}
-              draftCoords={draftCoords}
-              pinAdjustMode={pinAdjustMode}
-              onTogglePinAdjust={setPinAdjustMode}
-              onSetDraftCoords={setDraftCoords}
-              onPlotCreated={handlePlotCreated}
-            />
-          </div>
-          <div className="lg:col-span-6">
-            <CalibrationLog
-              selectedPlot={selectedPlot}
-              clusterOffsets={clusterOffsets}
-              feedbackHistory={feedbackHistory}
-              onFeedbackRecorded={handleFeedbackRecorded}
-            />
-          </div>
-        </section>
-      </main>
+      <IosInstallModal
+        isOpen={pwa.showIosGuide}
+        onClose={() => pwa.setShowIosGuide(false)}
+      />
 
       <LeafTriageModal
         isOpen={leafModalOpen}
         onClose={() => setLeafModalOpen(false)}
         defaultCrop={selectedPlot?.crop_type === "Tomato" ? "Tomato" : "Potato"}
+        farmerPov={role === "farmer"}
+        onTriageComplete={handleTriageComplete}
       />
     </div>
   );

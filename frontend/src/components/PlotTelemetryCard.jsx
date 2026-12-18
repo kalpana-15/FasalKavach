@@ -131,6 +131,7 @@ export default function PlotTelemetryCard({ plot, clusterOffset, sharedPhoneCoun
           </div>
           <div className="text-[10px] text-slate-400">
             δ_local: {deltaLocal > 0 ? `+${deltaLocal}` : deltaLocal}°C
+            {ev.time_to_impact_hour ? ` · ${ev.time_to_impact_hour}` : ""}
           </div>
         </div>
 

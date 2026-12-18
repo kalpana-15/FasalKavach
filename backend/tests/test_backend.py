@@ -74,7 +74,7 @@ def test_dual_dialect_and_shared_phone_grouping():
     )
     adv = send_voice_alert.generate_and_dispatch_alert(bhojpuri_plot, ev, dispatch_sms=True)
     assert '<break time="400ms"/>' in adv["advisory"]["polly_script"]
-    assert "रउआ" in adv["advisory"]["display_text"]
+    assert "पड़े के खतरा बा" in adv["advisory"]["display_text"]
     assert "FASALKAVACH" in adv["sms"]["sms_en"]
     assert "फसलकवच" in adv["sms"]["sms_hi"]
 
@@ -90,24 +90,33 @@ def test_dual_dialect_and_shared_phone_grouping():
 
 
 def test_false_positive_fatigue_and_crop_savings():
-    # First false positive shifts +0.15 (samastipur-pusa starts at +0.15, streak=1)
+    # Single CROP_SAFE report does not prematurely shift delta_local
     res1 = log_farmer_feedback.record_ground_truth(
         plot_id="plot-samastipur-01",
         outcome="CROP_SAFE",
         irrigation_done=False,
         previous_alert="CRITICAL_FROST",
     )
-    assert res1["feedback"]["fatigue_adjusted"] is True
-    assert res1["cluster_offset"]["delta_local"] == 0.50
+    assert res1["feedback"]["fatigue_adjusted"] is False
+
+    # Second CROP_SAFE report meets >= 60% consensus across >= 2 reports
+    res2 = log_farmer_feedback.record_ground_truth(
+        plot_id="plot-samastipur-01",
+        outcome="CROP_SAFE",
+        irrigation_done=False,
+        previous_alert="CRITICAL_FROST",
+    )
+    assert res2["feedback"]["fatigue_adjusted"] is True
+    assert res2["cluster_offset"]["delta_local"] == -0.10
 
     # Confirmed irrigation save on Potato plot
-    res2 = log_farmer_feedback.record_ground_truth(
+    res3 = log_farmer_feedback.record_ground_truth(
         plot_id="plot-nalanda-01",
         outcome="CROP_SAFE",
         irrigation_done=True,
         previous_alert="CRITICAL_FROST",
     )
-    assert res2["feedback"]["savings_added_inr"] > 0
+    assert res3["feedback"]["savings_added_inr"] > 0
 
 
 def test_three_role_otp_and_rbac_scoping():

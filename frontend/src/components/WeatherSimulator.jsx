@@ -9,8 +9,10 @@ import {
   Users,
   Sparkles,
   Zap,
+  CheckCircle2,
 } from "lucide-react";
 import { runRiskEvaluation } from "../services/api";
+import { speakVoiceText, stopVoicePlayback } from "../utils/voice";
 
 const PRESETS = [
   {
@@ -23,7 +25,7 @@ const PRESETS = [
   },
   {
     label: "Dense Fog Blight",
-    temp: 11.5,
+    temp: 10.0,
     rh: 94,
     wind: 3.5,
     cloud: 82,
@@ -80,13 +82,7 @@ export default function WeatherSimulator({
   }, []);
 
   const stopPlayback = () => {
-    if (audioTimerRef.current) {
-      clearTimeout(audioTimerRef.current);
-      audioTimerRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopVoicePlayback();
     setIsPlaying(false);
   };
 
@@ -96,26 +92,10 @@ export default function WeatherSimulator({
       return;
     }
     setIsPlaying(true);
-
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(textToSpeak);
-      utterance.lang = "hi-IN";
-      utterance.rate = 0.94;
-      const voices = window.speechSynthesis.getVoices();
-      const hiVoice = voices.find((v) => v.lang.toLowerCase().includes("hi"));
-      if (hiVoice) utterance.voice = hiVoice;
-      utterance.onend = () => setIsPlaying(false);
-      utterance.onerror = () => setIsPlaying(false);
-      window.speechSynthesis.speak(utterance);
-
-      // Fallback timeout in case browser speech synthesis stalls
-      audioTimerRef.current = setTimeout(() => {
-        setIsPlaying(false);
-      }, 15000);
-    } else {
-      audioTimerRef.current = setTimeout(() => setIsPlaying(false), 6000);
-    }
+    speakVoiceText(textToSpeak, {
+      dialect: simDialect,
+      onEnd: () => setIsPlaying(false),
+    });
   };
 
   const applyPreset = (p) => {
@@ -202,7 +182,7 @@ export default function WeatherSimulator({
           <input
             type="range"
             min="2"
-            max="12"
+            max="10"
             step="0.5"
             value={tempC}
             onChange={(e) => setTempC(parseFloat(e.target.value))}
@@ -210,7 +190,7 @@ export default function WeatherSimulator({
           />
           <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
             <span>2°C (Frost)</span>
-            <span>12°C</span>
+            <span>10°C</span>
           </div>
         </div>
 
@@ -294,8 +274,33 @@ export default function WeatherSimulator({
         </button>
       </div>
 
-      {/* Output: Dual Bedrock Text + Polly Waveform + Mobile SMS Frame */}
-      {result && (
+      {/* Output: Safe (No Alert Sent) vs Alert Dispatch Panel */}
+      {result && evalRisk === "SAFE" && (
+        <div className="pt-3 border-t border-slate-800">
+          <div className="rounded-xl bg-emerald-950/40 border border-emerald-600/40 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#16A34A]/20 border border-[#16A34A]/50 flex items-center justify-center text-[#16A34A]">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-white">
+                  Safe — Map Marker Turned Green (No Alert Sent)
+                </div>
+                <div className="text-xs text-emerald-200 mt-0.5">
+                  Adj Min {result.evaluation?.adjusted_t_min}°C · Dew Depression ΔT{" "}
+                  {result.evaluation?.dew_point_depression}°C · Wind{" "}
+                  {result.evaluation?.wind_speed_kmh} km/h — no SMS/voice dispatch triggered to prevent alert fatigue.
+                </div>
+              </div>
+            </div>
+            <span className="px-3 py-1 rounded-lg bg-[#16A34A] text-white text-xs font-bold">
+              SAFE
+            </span>
+          </div>
+        </div>
+      )}
+
+      {result && evalRisk !== "SAFE" && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3 border-t border-slate-800">
           {/* Left 7 cols: Dual Bedrock Output + Polly Waveform Player */}
           <div className="lg:col-span-7 space-y-3">
@@ -377,8 +382,16 @@ export default function WeatherSimulator({
                   <div className="text-[10px] text-slate-400">22.05kHz MP3 · S3</div>
                 </div>
               </div>
-              <div className="mt-2 text-[10px] text-slate-400 truncate font-mono">
-                S3: {audioMeta?.audio_url}
+              <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-slate-400 font-mono">
+                <a
+                  href={audioMeta?.audio_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-emerald-400 hover:underline shrink-0"
+                >
+                  {audioMeta?.short_audio_label || `fasalkavach.in/a/${selectedPlot?.plot_id}`}
+                </a>
+                <span className="truncate">S3: {audioMeta?.audio_url}</span>
               </div>
             </div>
           </div>

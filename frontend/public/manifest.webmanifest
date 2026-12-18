@@ -1,0 +1,62 @@
+{
+  "name": "FasalKavach (फसलकवच) — Frost & Blight Early-Warning",
+  "short_name": "FasalKavach",
+  "description": "Hyperlocal Microclimate Frost (Pala) & Late Blight Early-Warning System for North India smallholder winter farmers.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "lang": "en-IN",
+  "categories": ["agriculture", "weather", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "4 PM Weather Simulator",
+      "short_name": "Simulator",
+      "description": "Run pre-sunset frost & blight risk simulation",
+      "url": "/?view=simulator",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Leaf Blight Triage",
+      "short_name": "Leaf Triage",
+      "description": "Analyze crop leaf photo for frost vs late blight",
+      "url": "/?action=triage",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Register New Plot",
+      "short_name": "Onboard",
+      "description": "Onboard a farmer plot with PIN or map pin",
+      "url": "/?view=onboard",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

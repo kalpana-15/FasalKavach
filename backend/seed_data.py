@@ -393,9 +393,13 @@ def _to_ddb_decimals(obj):
     return obj
 
 
+def _with_phone_alias(plots: list) -> list:
+    return [{**p, "phone": p.get("phone") or p.get("phone_number", "")} for p in plots]
+
+
 def _enrich_seed_plots() -> list:
     enriched = []
-    for idx, p in enumerate(SEED_PLOTS):
+    for idx, p in enumerate(_with_phone_alias(SEED_PLOTS)):
         item = dict(p)
         if "registered_by_user_id" not in item:
             # Show realistic mix of self-registered and Sarpanch proxy-registered plots
@@ -415,8 +419,15 @@ def load_local_db() -> dict:
     if LOCAL_DB_PATH.exists():
         with open(LOCAL_DB_PATH, "r", encoding="utf-8") as f:
             db = json.load(f)
+        changed = False
         if "FasalKavach_Users" not in db:
             db["FasalKavach_Users"] = SEED_USERS
+            changed = True
+        aliased_plots = _with_phone_alias(db.get("FasalKavach_Plots", []))
+        if aliased_plots != db.get("FasalKavach_Plots", []):
+            db["FasalKavach_Plots"] = aliased_plots
+            changed = True
+        if changed:
             save_local_db(db)
         return db
     return seed_local_db()

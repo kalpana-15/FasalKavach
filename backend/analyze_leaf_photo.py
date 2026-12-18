@@ -94,9 +94,8 @@ def triage_leaf_image(
         cat = _infer_mock_category(filename, demo_hint)
         verdict = dict(MOCK_VERDICTS[cat])
         audio_meta = _synthesize_and_upload_audio(
-            f"leaf-triage-{cat.lower()}",
+            f"advisories/leaf-triage-{cat.lower()}/{eval_date}.mp3",
             verdict["polly_script"],
-            eval_date,
         )
         return {
             "crop_type": crop_type,
@@ -139,10 +138,10 @@ def triage_leaf_image(
     match = re.search(r"\{.*\}", raw_text, re.DOTALL)
     parsed = json.loads(match.group(0)) if match else dict(MOCK_VERDICTS["LATE_BLIGHT"])
 
+    diag = parsed.get("diagnosis", "unknown").lower()
     audio_meta = _synthesize_and_upload_audio(
-        f"leaf-triage-{parsed.get('diagnosis', 'unknown').lower()}",
+        f"advisories/leaf-triage-{diag}/{eval_date}.mp3",
         parsed.get("polly_script", MOCK_VERDICTS["LATE_BLIGHT"]["polly_script"]),
-        eval_date,
     )
 
     return {

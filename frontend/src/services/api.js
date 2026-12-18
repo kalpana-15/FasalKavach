@@ -16,6 +16,36 @@ const CROP_VALUE_PER_ACRE_INR = {
   Mustard: 28000,
 };
 
+const OFFLINE_ADVISORY_CACHE_KEY = "fasalkavach_offline_advisories_v1";
+
+export function saveOfflineAdvisoryCache(plotId, evaluation, advisoryBundle) {
+  if (!plotId || typeof localStorage === "undefined") return;
+  try {
+    const raw = localStorage.getItem(OFFLINE_ADVISORY_CACHE_KEY);
+    const cache = raw ? JSON.parse(raw) : {};
+    cache[plotId] = {
+      evaluation,
+      advisoryBundle,
+      cachedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(OFFLINE_ADVISORY_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage quota errors on low-end devices
+  }
+}
+
+export function loadOfflineAdvisoryCache(plotId) {
+  if (!plotId || typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(OFFLINE_ADVISORY_CACHE_KEY);
+    if (!raw) return null;
+    const cache = JSON.parse(raw);
+    return cache?.[plotId] || null;
+  } catch {
+    return null;
+  }
+}
+
 function calculateDewPoint(tempC, rhPct) {
   const rh = Math.max(5, Math.min(100, rhPct));
   const a = 17.27;
@@ -210,20 +240,23 @@ export function buildLocalDualAdvisory(plot, evaluation) {
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const s3Url = `https://fasalkavach-voice-advisories.s3.ap-south-1.amazonaws.com/advisories/${plot.plot_id}/${today}.mp3`;
+  const plotId = plot.plot_id || "plot-demo";
+  const s3Url = `https://fasalkavach-voice-advisories.s3.ap-south-1.amazonaws.com/advisories/${plotId}/${today}.mp3`;
+  const shortAudioLabel = `fasalkavach.in/a/${plotId}`;
+  const shortAudioUrl = `https://${shortAudioLabel}`;
 
   let smsEn = "";
   let smsHi = "";
   if (risk === "CRITICAL_FROST") {
     smsEn = `FASALKAVACH [CRITICAL FROST]: ${crop} (${district}) risk ~3AM (Dew Pt ${dewPt}C, Wind ${wind}km/h).\nACTION: Light irrigation before 7PM.${
       blightCo ? " Avoid morning urea." : ""
-    }\nAudio: ${s3Url}\nReply 1=Done`;
+    }\nAudio: ${shortAudioLabel}\nReply 1=Done`;
     smsHi = `फसलकवच [गंभीर पाला चेतावनी]: ${district} (${village}) - ${cropHi} को आज रात ~3 बजे पाले का खतरा है (ओस बिंदु ${dewPt}°C, हवा ${wind} km/h)।\nउपाय: शाम 7 बजे से पहले हल्की सिंचाई करें।${
       blightCo ? " कल सुबह यूरिया न डालें।" : ""
-    }\nसुनें: ${s3Url}\nसिंचाई हो जाने पर 1 लिखकर भेजें।`;
+    }\nसुनें: ${shortAudioLabel}\nसिंचाई हो जाने पर 1 लिखकर भेजें।`;
   } else if (risk === "BLIGHT_WATCH") {
-    smsEn = `FASALKAVACH [BLIGHT WATCH]: ${crop} (${district}) ${fogHrs}h dense fog >90% RH.\nACTION: Avoid urea spray today; check leaves AM.\nAudio: ${s3Url}\nReply 1=Checked`;
-    smsHi = `फसलकवच [झुलसा रोग सतर्कता]: ${district} (${village}) - ${cropHi} पर ${fogHrs} घंटे घना कोहरा (>90% नमी)।\nउपाय: आज यूरिया का छिड़काव न करें, सुबह पत्तियां जांचें।\nसुनें: ${s3Url}\nजांच के बाद 1 लिखकर भेजें।`;
+    smsEn = `FASALKAVACH [BLIGHT WATCH]: ${crop} (${district}) ${fogHrs}h dense fog >90% RH.\nACTION: Avoid urea spray today; check leaves AM.\nAudio: ${shortAudioLabel}\nReply 1=Checked`;
+    smsHi = `फसलकवच [झुलसा रोग सतर्कता]: ${district} (${village}) - ${cropHi} पर ${fogHrs} घंटे घना कोहरा (>90% नमी)।\nउपाय: आज यूरिया का छिड़काव न करें, सुबह पत्तियां जांचें।\nसुनें: ${shortAudioLabel}\nजांच के बाद 1 लिखकर भेजें।`;
   } else {
     smsEn = `FASALKAVACH [SAFE]: ${crop} (${district}) normal tonight (Dew Pt ${dewPt}C). No intervention needed.`;
     smsHi = `फसलकवच [सुरक्षित]: ${district} (${village}) - ${cropHi} के लिए आज रात मौसम सामान्य है।`;
@@ -232,7 +265,7 @@ export function buildLocalDualAdvisory(plot, evaluation) {
   const primarySms = dialect === "english" ? smsEn : smsHi;
 
   return {
-    plot_id: plot.plot_id,
+    plot_id: plotId,
     risk_level: risk,
     advisory: {
       display_text,
@@ -242,8 +275,10 @@ export function buildLocalDualAdvisory(plot, evaluation) {
     },
     audio: {
       s3_bucket: "fasalkavach-voice-advisories",
-      s3_key: `advisories/${plot.plot_id}/${today}.mp3`,
+      s3_key: `advisories/${plotId}/${today}.mp3`,
       audio_url: s3Url,
+      short_audio_url: shortAudioUrl,
+      short_audio_label: shortAudioLabel,
       voice_id: "Kajal",
       language_code: "hi-IN",
       engine: "neural",
@@ -255,6 +290,8 @@ export function buildLocalDualAdvisory(plot, evaluation) {
       sms_hi: smsHi,
       primary_sms: primarySms,
       char_count_en: smsEn.length,
+      short_audio_url: shortAudioUrl,
+      short_audio_label: shortAudioLabel,
       whatsapp_broadcast_url: `https://wa.me/?text=${encodeURIComponent(primarySms)}`,
     },
     sns: {
@@ -265,10 +302,34 @@ export function buildLocalDualAdvisory(plot, evaluation) {
   };
 }
 
+const CROP_STAGE_OFFSETS = {
+  "Potato:Tuber/Pod": 0.8,
+  "Potato:Flowering": 0.6,
+  "Potato:Seedling": 0.5,
+  "Potato:Vegetative": 0.2,
+  "Tomato:Flowering": 1.0,
+  "Tomato:Tuber/Pod": 1.0,
+  "Tomato:Seedling": 0.8,
+  "Tomato:Vegetative": 0.4,
+  "Peas:Flowering": 0.7,
+  "Peas:Tuber/Pod": 0.7,
+  "Peas:Seedling": 0.4,
+  "Peas:Vegetative": 0.2,
+  "Mustard:Flowering": 0.3,
+  "Mustard:Tuber/Pod": 0.3,
+  "Mustard:Seedling": 0.2,
+  "Mustard:Vegetative": 0.0,
+};
+
+function getCropStageOffset(cropType, growthStage) {
+  return CROP_STAGE_OFFSETS[`${cropType}:${growthStage}`] ?? 0.0;
+}
+
 export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots = [], clusterOffsets = []) {
   const rawTMin = Number(simOverride.temp_c);
   const rh = Number(simOverride.rh_pct);
   const wind = Number(simOverride.wind_kmh);
+  const precipitationMm = Number(simOverride.precipitation_mm ?? 0);
   const cloud =
     simOverride.cloud_cover_pct !== undefined
       ? Number(simOverride.cloud_cover_pct)
@@ -278,6 +339,8 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
       ? 78
       : 25;
 
+  const stageOffset = getCropStageOffset(plot.crop_type, plot.growth_stage);
+  const frostThresholdC = Number((4.0 + stageOffset).toFixed(2));
   const dewPt = calculateDewPoint(rawTMin, rh);
   const adjTMin = Number((rawTMin + Number(deltaLocal || 0)).toFixed(2));
   const deltaT = Number((adjTMin - dewPt).toFixed(2));
@@ -293,8 +356,10 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
     fogHours = 2;
   }
 
-  const isFrost = adjTMin <= 4.0 && deltaT <= 2.5 && wind < 5.0 && cloud < 30.0;
+  const isFrost = adjTMin <= frostThresholdC && deltaT <= 2.5 && wind < 5.0 && cloud < 30.0;
   const isBlight = fogHours >= 4 || Boolean(simOverride.force_blight_co_risk);
+  const rainGuardrailTriggered = precipitationMm > 2.0;
+  const timeToImpactHour = isFrost ? simOverride.time_to_impact_hour || "~2:00 AM" : null;
 
   let riskLevel = "SAFE";
   let blightCoRisk = false;
@@ -303,8 +368,9 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
   if (isFrost && isBlight) {
     riskLevel = "CRITICAL_FROST";
     blightCoRisk = true;
-    conflictCaution =
-      "Frost + Morning Fog Conflict: Prioritizing evening irrigation before 7:00 PM to stop overnight frost; avoid morning urea or excess foliar spraying.";
+    conflictCaution = rainGuardrailTriggered
+      ? "Frost + Morning Fog Conflict: Prioritizing frost protection while avoiding morning urea/excess spraying."
+      : "Frost + Morning Fog Conflict: Prioritizing evening irrigation before 7:00 PM to stop overnight frost; avoid morning urea or excess foliar spraying.";
   } else if (isFrost) {
     riskLevel = "CRITICAL_FROST";
   } else if (isBlight) {
@@ -315,12 +381,24 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
 
   let safeWindow;
   if (riskLevel === "CRITICAL_FROST") {
+    safeWindow = rainGuardrailTriggered
+      ? {
+          action_window: "Ensure field drainage · Avoid irrigation today",
+          spray_status: "AVOID",
+          spray_reason: `Rain/soil moisture (${precipitationMm.toFixed(1)} mm > 2 mm) detected — do NOT irrigate; keep drainage clear.`,
+        }
+      : {
+          action_window: "Irrigate 4:30 PM – 6:45 PM today",
+          spray_status: "AVOID",
+          spray_reason: blightCoRisk
+            ? "Prioritize light evening irrigation before 7:00 PM; avoid morning urea/excess spray."
+            : "Prioritize light evening irrigation before 7:00 PM to raise soil heat capacity.",
+        };
+  } else if (rainGuardrailTriggered) {
     safeWindow = {
-      action_window: "Irrigate 4:30 PM – 6:45 PM today",
+      action_window: "Ensure drainage · Hold irrigation & sprays",
       spray_status: "AVOID",
-      spray_reason: blightCoRisk
-        ? "Prioritize light evening irrigation before 7:00 PM; avoid morning urea/excess spray."
-        : "Prioritize light evening irrigation before 7:00 PM to raise soil heat capacity.",
+      spray_reason: `Significant precipitation (${precipitationMm.toFixed(1)} mm > 2 mm) — avoid irrigation and sprays.`,
     };
   } else if (wind > 10.0) {
     safeWindow = {
@@ -351,18 +429,25 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
     raw_t_min: rawTMin,
     delta_local: Number(deltaLocal || 0),
     adjusted_t_min: adjTMin,
+    crop_stage_offset: stageOffset,
+    frost_threshold_c: frostThresholdC,
+    time_to_impact_hour: timeToImpactHour,
     dew_point: dewPt,
     dew_point_depression: deltaT,
     relative_humidity_pct: rh,
     wind_speed_kmh: wind,
     cloud_cover_pct: cloud,
+    precipitation_mm: precipitationMm,
+    rain_guardrail_triggered: rainGuardrailTriggered,
     consecutive_fog_hours: fogHours,
     blight_co_risk: blightCoRisk,
     conflict_caution: conflictCaution,
     city_forecast_temp: cityForecastTemp,
     city_gap_reason:
       riskLevel === "CRITICAL_FROST"
-        ? `District report shows ${cityForecastTemp}°C (Safe), missing ground-level dew-point depression ΔT=${deltaT}°C & calm wind ${wind} km/h.`
+        ? `District report shows ${cityForecastTemp}°C (Safe), missing ground-level dew-point depression ΔT=${deltaT}°C & calm wind ${wind} km/h${
+            timeToImpactHour ? ` (Impact ${timeToImpactHour})` : ""
+          }.`
         : riskLevel === "BLIGHT_WATCH"
         ? `District report misses ${fogHours}h stagnant canopy fog (RH ${rh}%) inside ${plot.crop_type} rows.`
         : `Ground telemetry aligns with district forecast (${cityForecastTemp}°C); low frost/blight risk.`,
@@ -447,6 +532,8 @@ export async function registerNewPlot(formData, allPlots, clusterOffsets) {
   const newPlot = {
     plot_id: `plot-${Math.random().toString(36).slice(2, 8)}`,
     farmer_name: formData.farmer_name,
+    land_name: (formData.land_name || "").trim(),
+    phone: formData.phone_number,
     phone_number: formData.phone_number,
     village,
     district,
@@ -528,29 +615,25 @@ export async function submitGroundTruthFeedback({
   });
   if (remote?.feedback) return remote;
 
-  const deltaBefore = Number(clusterOffset?.delta_local ?? 0);
-  let fpStreak = Number(clusterOffset?.consecutive_false_positives ?? 0);
+  const clamp = (v) => Number(Math.max(-1.0, Math.min(1.0, v)).toFixed(2));
+  const deltaBefore = clamp(Number(clusterOffset?.delta_local ?? 0));
+  let safeWindow = Number(clusterOffset?.morning_safe_reports ?? clusterOffset?.consecutive_false_positives ?? 0);
   let frostConfirmed = Number(clusterOffset?.frost_confirmed_count ?? 0);
   let deltaAfter = deltaBefore;
   let fatigueAdjusted = false;
 
-  const clamp = (v) => Number(Math.max(-2.0, Math.min(2.0, v)).toFixed(2));
-
   if (outcome === "FROST_SEEN") {
-    fpStreak = 0;
+    safeWindow = 0;
     frostConfirmed += 1;
-    deltaAfter = clamp(deltaBefore - 0.25);
+    deltaAfter = deltaBefore < 0 ? 0.0 : clamp(deltaBefore + 0.25);
   } else {
     if (previousAlert === "CRITICAL_FROST" && !irrigationDone) {
-      fpStreak += 1;
-      if (fpStreak >= 2) {
-        deltaAfter = clamp(deltaBefore + 0.35);
+      safeWindow += 1;
+      if (safeWindow >= 2) {
+        deltaAfter = clamp(deltaBefore - 0.25);
         fatigueAdjusted = true;
-      } else {
-        deltaAfter = clamp(deltaBefore + 0.15);
+        safeWindow = 0;
       }
-    } else {
-      fpStreak = 0;
     }
   }
 
@@ -568,7 +651,8 @@ export async function submitGroundTruthFeedback({
     district: plot.district,
     block: plot.village,
     delta_local: deltaAfter,
-    consecutive_false_positives: fpStreak,
+    consecutive_false_positives: safeWindow,
+    morning_safe_reports: safeWindow,
     total_reports: Number(clusterOffset?.total_reports ?? 0) + 1,
     frost_confirmed_count: frostConfirmed,
     estimated_savings_inr: Number(clusterOffset?.estimated_savings_inr ?? 0) + savingsAdded,
