@@ -45,7 +45,14 @@ export default function RiskMap({
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => map.invalidateSize())
+        : null;
+    ro?.observe(mapContainerRef.current);
+
     return () => {
+      ro?.disconnect();
       map.remove();
       mapRef.current = null;
       markersLayerRef.current = null;

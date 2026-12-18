@@ -318,10 +318,16 @@ def _to_ddb_decimals(obj):
     return obj
 
 
+def _with_phone_alias(plots: list) -> list:
+    return [{**p, "phone": p.get("phone") or p.get("phone_number", "")} for p in plots]
+
+
 def load_local_db() -> dict:
     if LOCAL_DB_PATH.exists():
         with open(LOCAL_DB_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+            data["FasalKavach_Plots"] = _with_phone_alias(data.get("FasalKavach_Plots", []))
+            return data
     return seed_local_db()
 
 
@@ -332,7 +338,7 @@ def save_local_db(db: dict) -> None:
 
 def seed_local_db() -> dict:
     db = {
-        "FasalKavach_Plots": SEED_PLOTS,
+        "FasalKavach_Plots": _with_phone_alias(SEED_PLOTS),
         "FasalKavach_ClusterOffsets": SEED_CLUSTER_OFFSETS,
         "FasalKavach_RiskLogs": [],
         "FasalKavach_Feedback": SEED_FEEDBACK_HISTORY,
@@ -348,7 +354,7 @@ def seed_aws_dynamodb() -> None:
     plots_table = dynamodb.Table("FasalKavach_Plots")
     offsets_table = dynamodb.Table("FasalKavach_ClusterOffsets")
 
-    for plot in SEED_PLOTS:
+    for plot in _with_phone_alias(SEED_PLOTS):
         plots_table.put_item(Item=_to_ddb_decimals(plot))
 
     for offset in SEED_CLUSTER_OFFSETS:

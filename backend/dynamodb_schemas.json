@@ -7,6 +7,7 @@
       "BillingMode": "PAY_PER_REQUEST",
       "AttributeDefinitions": [
         { "AttributeName": "plot_id", "AttributeType": "S" },
+        { "AttributeName": "phone", "AttributeType": "S" },
         { "AttributeName": "phone_number", "AttributeType": "S" },
         { "AttributeName": "cluster_id", "AttributeType": "S" }
       ],
@@ -14,6 +15,13 @@
         { "AttributeName": "plot_id", "KeyType": "HASH" }
       ],
       "GlobalSecondaryIndexes": [
+        {
+          "IndexName": "phone-index",
+          "KeySchema": [
+            { "AttributeName": "phone", "KeyType": "HASH" }
+          ],
+          "Projection": { "ProjectionType": "ALL" }
+        },
         {
           "IndexName": "PhoneNumberIndex",
           "KeySchema": [
@@ -32,6 +40,7 @@
       "SampleItem": {
         "plot_id": "plot-nalanda-01",
         "farmer_name": "Ramesh Kumar",
+        "phone": "+919835011201",
         "phone_number": "+919835011201",
         "village": "Hilsa",
         "district": "Nalanda",
