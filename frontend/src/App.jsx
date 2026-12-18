@@ -1,14 +1,21 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import {
   INITIAL_CLUSTER_OFFSETS,
   INITIAL_FEEDBACK_HISTORY,
   INITIAL_MOCK_PLOTS,
 } from "./data/mockPlots";
+import SplashScreen from "./components/onboarding/SplashScreen";
+import FarmerAccessScreen from "./components/onboarding/FarmerAccessScreen";
+import PhoneLoginScreen from "./components/onboarding/PhoneLoginScreen";
+import FarmerDashboard from "./components/farmer/FarmerDashboard";
 import TopRoleBar from "./components/TopRoleBar";
-import FarmerMode from "./components/farmer/FarmerMode";
-import MorningCheck from "./components/morning/MorningCheck";
-import AdminConsole from "./components/admin/AdminConsole";
-import LeafTriageModal from "./components/LeafTriageModal";
+
+const FarmerRegisterFlow = lazy(() => import("./components/onboarding/FarmerRegisterFlow"));
+const SarpanchRegisterFlow = lazy(() => import("./components/onboarding/SarpanchRegisterFlow"));
+const SarpanchDashboard = lazy(() => import("./components/sarpanch/SarpanchDashboard"));
+const MorningCheck = lazy(() => import("./components/morning/MorningCheck"));
+const AdminConsole = lazy(() => import("./components/admin/AdminConsole"));
+const LeafTriageModal = lazy(() => import("./components/LeafTriageModal"));
 import {
   InstallBanner,
   IosInstallModal,
@@ -16,269 +23,245 @@ import {
   UpdateToast,
 } from "./components/PWAChrome";
 import { usePWA } from "./pwa/usePWA";
-import {
-  buildPathForRole,
-  normalizePhone10,
-  parseRoute,
-} from "./utils/routing";
+import { normalizePhone10, parseRoute } from "./utils/routing";
 import { stopVoicePlayback } from "./utils/voice";
 
-const STORAGE_KEY = "fasalkavach_pwa_state_v1";
-const PHONE_STORAGE_KEY = "fasalkavach_farmer_phone_v3";
+const STORAGE_KEY = "fasalkavach_pwa_state_v2";
+const ACCOUNTS_KEY = "fasalkavach_accounts_v1";
+const SARPANCH_KEY = "fasalkavach_sarpanch_v1";
+const PHONE_KEY = "fasalkavach_farmer_phone_v4";
+const RECENT_PHONES_KEY = "fasalkavach_recent_phones_v1";
+const CHECKLIST_KEY = "fasalkavach_checklist_v1";
 
-const INITIAL_TRIAGE_HISTORY = [
-  {
-    id: "tri-seed-1",
-    crop_type: "Potato",
-    diagnosis: "LATE_BLIGHT",
-    diagnosis_label_hi: "झुलसा रोग (Late Blight)",
-    diagnosis_label_en: "Early Late Blight Lesions",
-    confidence_pct: 91,
-    verdict_lines_hi: [
-      "पत्तियों के किनारों पर गहरे भूरे-काले पानी जैसे धब्बे झुलसा रोग के शुरुआती लक्षण हैं।",
-      "कल सुबह कोहरा छंटने के बाद मैनकोज़ेब (Mancozeb 75% WP, 2 ग्राम/लीटर) का छिड़काव करें।",
-    ],
-    analyzedAt: "2026-12-17T08:20:00+05:30",
-  },
-  {
-    id: "tri-seed-2",
-    crop_type: "Tomato",
-    diagnosis: "FROST_BURN",
-    diagnosis_label_hi: "पाला चोट (Frost Burn)",
-    diagnosis_label_en: "Radiative Frost Cell Damage",
-    confidence_pct: 89,
-    verdict_lines_hi: [
-      "ऊपरी पत्तियों का झुलसा हुआ, मुड़ा और मुरझाया रंग रात के पाले से कोशिका जमने का संकेत है।",
-      "आज शाम 7 बजे से पहले हल्की सिंचाई करें ताकि मिट्टी का तापमान बना रहे।",
-    ],
-    analyzedAt: "2026-12-17T07:45:00+05:30",
-  },
-];
-
-function loadPersistedState() {
+function loadJson(key, fallback) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed?.plots) || parsed.plots.length === 0) return null;
-    return parsed;
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
   } catch {
-    return null;
+    return fallback;
   }
-}
-
-function loadSavedPhone(routePhone) {
-  if (routePhone) return routePhone;
-  try {
-    const saved = localStorage.getItem(PHONE_STORAGE_KEY);
-    const clean = normalizePhone10(saved || "");
-    if (clean.length === 10) return clean;
-  } catch {
-    // ignore
-  }
-  return "";
 }
 
 export default function App() {
   const initialRoute = parseRoute(window.location.pathname, window.location.search);
-  const persisted = loadPersistedState();
+  const persisted = loadJson(STORAGE_KEY, null);
 
-  const [role, setRole] = useState(initialRoute.role);
+  const [screen, setScreen] = useState(initialRoute.screen);
   const [routePhone, setRoutePhone] = useState(initialRoute.phoneParam);
   const [routePlotId, setRoutePlotId] = useState(initialRoute.plotParam);
-  const [farmerTab, setFarmerTab] = useState(initialRoute.farmerTab || "home");
-  const [adminTab, setAdminTab] = useState(initialRoute.adminTab || "map");
 
-  const [plots, setPlots] = useState(() => persisted?.plots || INITIAL_MOCK_PLOTS);
+  const [plots, setPlots] = useState(() =>
+    Array.isArray(persisted?.plots) && persisted.plots.length > 0
+      ? persisted.plots
+      : INITIAL_MOCK_PLOTS
+  );
   const [clusterOffsets, setClusterOffsets] = useState(
     () => persisted?.clusterOffsets || INITIAL_CLUSTER_OFFSETS
   );
   const [feedbackHistory, setFeedbackHistory] = useState(
     () => persisted?.feedbackHistory || INITIAL_FEEDBACK_HISTORY
   );
-  const [triageHistory, setTriageHistory] = useState(
-    () => persisted?.triageHistory || INITIAL_TRIAGE_HISTORY
-  );
   const [selectedPlotId, setSelectedPlotId] = useState(
     () => persisted?.selectedPlotId || INITIAL_MOCK_PLOTS[0].plot_id
   );
-  const [farmerPhone, setFarmerPhone] = useState(() =>
-    loadSavedPhone(initialRoute.phoneParam)
+  const [accounts, setAccounts] = useState(() => loadJson(ACCOUNTS_KEY, {}));
+  const [checklistsByPlot, setChecklistsByPlot] = useState(() =>
+    loadJson(CHECKLIST_KEY, {
+      "plot-nalanda-01": {
+        irrigation_before_7pm: true,
+        skipped_urea_today: true,
+        protected_nursery: false,
+      },
+    })
   );
-  const [leafModalOpen, setLeafModalOpen] = useState(
-    initialRoute.action === "triage"
+  const [sarpanchProfile, setSarpanchProfile] = useState(() =>
+    loadJson(SARPANCH_KEY, null)
   );
-  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
+  const [adminTab, setAdminTab] = useState("map");
+  const [triageHistory, setTriageHistory] = useState([]);
+  const [farmerPhone, setFarmerPhone] = useState(() => {
+    if (initialRoute.phoneParam) return initialRoute.phoneParam;
+    try {
+      return normalizePhone10(localStorage.getItem(PHONE_KEY) || "");
+    } catch {
+      return "";
+    }
+  });
+  const [recentPhones, setRecentPhones] = useState(() => {
+    const saved = loadJson(RECENT_PHONES_KEY, []);
+    const list = Array.isArray(saved) ? saved.map(normalizePhone10).filter((p) => p.length === 10) : [];
+    const current = normalizePhone10(initialRoute.phoneParam || "");
+    if (current.length === 10 && !list.includes(current)) {
+      return [current, ...list].slice(0, 3);
+    }
+    return list;
+  });
 
+  const [leafModalOpen, setLeafModalOpen] = useState(false);
+  const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
   const pwa = usePWA();
 
-  // Persist app state locally for offline PWA continuity
   useEffect(() => {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({
-          plots,
-          clusterOffsets,
-          feedbackHistory,
-          triageHistory,
-          selectedPlotId,
-        })
+        JSON.stringify({ plots, clusterOffsets, feedbackHistory, selectedPlotId })
       );
     } catch {
-      // Ignore storage quota errors
+      // Ignore quota errors
     }
-  }, [plots, clusterOffsets, feedbackHistory, triageHistory, selectedPlotId]);
+  }, [plots, clusterOffsets, feedbackHistory, selectedPlotId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+    } catch {
+      // ignore
+    }
+  }, [accounts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHECKLIST_KEY, JSON.stringify(checklistsByPlot));
+    } catch {
+      // ignore
+    }
+  }, [checklistsByPlot]);
+
+  const handleToggleChecklistItem = useCallback((plotId, itemId) => {
+    setChecklistsByPlot((prev) => {
+      const curr = prev[plotId] || {};
+      return {
+        ...prev,
+        [plotId]: {
+          ...curr,
+          [itemId]: !curr[itemId],
+        },
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (sarpanchProfile) {
+        localStorage.setItem(SARPANCH_KEY, JSON.stringify(sarpanchProfile));
+      }
+    } catch {
+      // ignore
+    }
+  }, [sarpanchProfile]);
 
   useEffect(() => {
     try {
       const clean = normalizePhone10(farmerPhone);
       if (clean.length === 10) {
-        localStorage.setItem(PHONE_STORAGE_KEY, clean);
+        localStorage.setItem(PHONE_KEY, clean);
+        setRecentPhones((prev) => {
+          const next = [clean, ...prev.filter((p) => p !== clean)].slice(0, 3);
+          return next;
+        });
       } else {
-        localStorage.removeItem(PHONE_STORAGE_KEY);
+        localStorage.removeItem(PHONE_KEY);
       }
     } catch {
-      // Ignore
+      // ignore
     }
   }, [farmerPhone]);
 
-  // Browser back/forward navigation support
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECENT_PHONES_KEY, JSON.stringify(recentPhones));
+    } catch {
+      // ignore
+    }
+  }, [recentPhones]);
+
+  const rememberPhone = useCallback((tenPhone) => {
+    const clean = normalizePhone10(tenPhone);
+    if (clean.length !== 10) return;
+    setRecentPhones((prev) => [clean, ...prev.filter((p) => p !== clean)].slice(0, 3));
+  }, []);
+
+  const forgetRememberedPhone = useCallback((tenPhone) => {
+    const clean = normalizePhone10(tenPhone);
+    setRecentPhones((prev) => prev.filter((p) => p !== clean));
+  }, []);
+
+  const rememberedAccounts = recentPhones
+    .map((ten) => {
+      const matched = plots.filter((p) => normalizePhone10(p.phone_number) === ten);
+      if (matched.length === 0) return null;
+      const acct = accounts[ten];
+      return {
+        phone: ten,
+        farmerName: acct?.full_name || matched[0].farmer_name || "Farmer",
+        village: matched[0].village || "",
+        plotCount: matched.length,
+      };
+    })
+    .filter(Boolean);
+
+  const navigate = useCallback((nextPath, nextScreen, opts = {}) => {
+    stopVoicePlayback();
+    if (window.location.pathname + window.location.search !== nextPath) {
+      window.history.pushState({}, "", nextPath);
+    }
+    setScreen(nextScreen);
+    if (opts.phone !== undefined) setRoutePhone(normalizePhone10(opts.phone));
+    if (opts.plotId !== undefined) setRoutePlotId(opts.plotId);
+  }, []);
+
   useEffect(() => {
     const onPopState = () => {
+      stopVoicePlayback();
       const next = parseRoute(window.location.pathname, window.location.search);
-      setRole(next.role);
+      setScreen(next.screen);
       setRoutePhone(next.phoneParam);
       setRoutePlotId(next.plotParam);
       if (next.phoneParam) setFarmerPhone(next.phoneParam);
-      if (next.farmerTab) setFarmerTab(next.farmerTab);
-      if (next.adminTab) setAdminTab(next.adminTab);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigateToRole = useCallback(
-    (nextRole, opts = {}) => {
-      const targetPhone = opts.phone ?? farmerPhone;
-      const targetPlotId = opts.plotId ?? selectedPlotId;
-      const nextUrl = buildPathForRole(nextRole, {
-        phone: targetPhone,
-        plotId: targetPlotId,
-      });
-      if (window.location.pathname + window.location.search !== nextUrl) {
-        window.history.pushState({}, "", nextUrl);
-      }
-      setRole(nextRole);
-      setRoutePhone(normalizePhone10(targetPhone));
-      setRoutePlotId(opts.plotId || "");
-      if (nextRole === "farmer") {
-        setFarmerTab(opts.farmerTab || "home");
-      }
-      if (nextRole === "admin" && opts.adminTab) {
-        setAdminTab(opts.adminTab);
-      }
-    },
-    [farmerPhone, selectedPlotId]
-  );
-
-  const handleChangeFarmerTab = useCallback(
-    (nextTab) => {
-      setFarmerTab(nextTab);
-      if (role === "farmer") {
-        const nextUrl = buildPathForRole("farmer", {
-          phone: normalizePhone10(farmerPhone).length === 10 ? farmerPhone : "",
-          farmerTab: nextTab,
-        });
-        if (window.location.pathname + window.location.search !== nextUrl) {
-          window.history.pushState({}, "", nextUrl);
+  const addPlotsToState = useCallback((newPlots) => {
+    const list = Array.isArray(newPlots) ? newPlots : [newPlots];
+    setPlots((prev) => [...list, ...prev]);
+    setClusterOffsets((prev) => {
+      const next = [...prev];
+      list.forEach((np) => {
+        if (!next.some((c) => c.cluster_id === np.cluster_id)) {
+          next.push({
+            cluster_id: np.cluster_id,
+            district: np.district,
+            block: np.village,
+            delta_local: 0.0,
+            consecutive_false_positives: 0,
+            total_reports: 0,
+            frost_confirmed_count: 0,
+            estimated_savings_inr: 0,
+            updated_at: new Date().toISOString(),
+          });
         }
-      }
-    },
-    [role, farmerPhone]
-  );
-
-  const handleChangeFarmerPhone = (tenDigits, targetTab = farmerTab) => {
-    const clean = normalizePhone10(tenDigits);
-    setFarmerPhone(clean);
-    if (role === "farmer") {
-      const nextUrl = buildPathForRole("farmer", {
-        phone: clean.length === 10 ? clean : "",
-        farmerTab: targetTab,
       });
-      if (window.location.pathname + window.location.search !== nextUrl) {
-        window.history.replaceState({}, "", nextUrl);
-      }
+      return next;
+    });
+    if (list[0]?.plot_id) {
+      setSelectedPlotId(list[0].plot_id);
     }
-  };
-
-  // Handle Farmer PWA root "/": if user has no phone saved, show onboarding/welcome cleanly
-  const handleResetFarmerSession = useCallback(() => {
-    stopVoicePlayback();
-    setFarmerPhone("");
-    setRoutePhone("");
-    setFarmerTab("home");
-    try {
-      localStorage.removeItem(PHONE_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-    if (role === "farmer" && window.location.pathname !== "/") {
-      window.history.pushState({}, "", "/");
-    }
-  }, [role]);
-
-  const selectedPlot =
-    plots.find((p) => p.plot_id === selectedPlotId) || plots[0];
+  }, []);
 
   const handleEvaluationComplete = (plotId, evaluation, dialect) => {
     setPlots((prev) =>
       prev.map((p) =>
-        p.plot_id === plotId
-          ? { ...p, dialect: dialect || p.dialect, evaluation }
-          : p
+        p.plot_id === plotId ? { ...p, dialect: dialect || p.dialect, evaluation } : p
       )
     );
   };
 
-  const handlePlotCreated = (newPlot) => {
-    setPlots((prev) => [newPlot, ...prev]);
-    setClusterOffsets((prev) => {
-      if (prev.some((c) => c.cluster_id === newPlot.cluster_id)) return prev;
-      return [
-        ...prev,
-        {
-          cluster_id: newPlot.cluster_id,
-          district: newPlot.district,
-          block: newPlot.village,
-          delta_local: 0.0,
-          consecutive_false_positives: 0,
-          total_reports: 0,
-          frost_confirmed_count: 0,
-          estimated_savings_inr: 0,
-          updated_at: new Date().toISOString(),
-        },
-      ];
-    });
-    setSelectedPlotId(newPlot.plot_id);
-  };
-
-  const applyClusterDeltaToPlots = (clusterId, newDelta) => {
+  const handleUpdatePlotDialect = (plotId, nextDialect) => {
     setPlots((prev) =>
-      prev.map((p) =>
-        p.cluster_id === clusterId && p.evaluation
-          ? {
-              ...p,
-              evaluation: {
-                ...p.evaluation,
-                delta_local: newDelta,
-                adjusted_t_min: Number(
-                  ((p.evaluation.raw_t_min ?? 4) + newDelta).toFixed(2)
-                ),
-              },
-            }
-          : p
-      )
+      prev.map((p) => (p.plot_id === plotId ? { ...p, dialect: nextDialect } : p))
     );
   };
 
@@ -289,74 +272,170 @@ export default function App() {
         c.cluster_id === cluster_offset.cluster_id ? cluster_offset : c
       )
     );
-    applyClusterDeltaToPlots(
-      cluster_offset.cluster_id,
-      cluster_offset.delta_local
+    setPlots((prev) =>
+      prev.map((p) =>
+        p.cluster_id === cluster_offset.cluster_id && p.evaluation
+          ? {
+              ...p,
+              evaluation: {
+                ...p.evaluation,
+                delta_local: cluster_offset.delta_local,
+                adjusted_t_min: Number(
+                  ((p.evaluation.raw_t_min ?? 4) + cluster_offset.delta_local).toFixed(2)
+                ),
+              },
+            }
+          : p
+      )
     );
   };
 
-  const handleAdjustClusterDelta = (clusterId, step) => {
-    let nextDelta = 0;
-    setClusterOffsets((prev) =>
-      prev.map((c) => {
-        if (c.cluster_id !== clusterId) return c;
-        nextDelta =
-          step === null
-            ? 0
-            : Number(
-                Math.max(-2.0, Math.min(2.0, Number(c.delta_local || 0) + step)).toFixed(2)
-              );
-        return {
-          ...c,
-          delta_local: nextDelta,
-          updated_at: new Date().toISOString(),
-        };
-      })
-    );
-    applyClusterDeltaToPlots(clusterId, nextDelta);
-  };
-
-  const handleTriageComplete = (record) => {
-    setTriageHistory((prev) => [record, ...prev]);
-  };
+  const activePhone = routePhone || farmerPhone;
+  const activeAccountMeta = accounts[normalizePhone10(activePhone)] || null;
+  const selectedPlot = plots.find((p) => p.plot_id === selectedPlotId) || plots[0];
 
   return (
-    <div
-      className={
-        role === "admin"
-          ? "min-h-screen bg-slate-950 text-slate-100"
-          : "min-h-screen bg-[#F4F6F5] text-[#1E293B]"
-      }
-    >
-      <TopRoleBar
-        role={role}
-        isOnline={pwa.isOnline}
-        canInstall={pwa.canInstall}
-        isInstalled={pwa.isInstalled}
-        onPromptInstall={pwa.promptInstall}
-        showLogout={role === "farmer" && normalizePhone10(farmerPhone).length === 10}
-        onLogout={handleResetFarmerSession}
-      />
-
+    <div className="min-h-screen bg-[#F8FBF9] text-[#0F2E1A] overflow-x-clip">
       <OfflineBanner isOnline={pwa.isOnline} />
 
-      {role === "farmer" && (
-        <FarmerMode
-          plots={plots}
-          clusterOffsets={clusterOffsets}
-          selectedPlotId={selectedPlotId}
-          onSelectPlot={setSelectedPlotId}
-          farmerPhone={farmerPhone}
-          onChangeFarmerPhone={handleChangeFarmerPhone}
-          onResetFarmerSession={handleResetFarmerSession}
-          activeTab={farmerTab}
-          onChangeTab={handleChangeFarmerTab}
-          onOpenLeafTriage={() => setLeafModalOpen(true)}
-          onPlotCreated={handlePlotCreated}
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#F8FBF9] text-sm font-bold text-[#0F5E2E]">
+            Loading FasalKavach...
+          </div>
+        }
+      >
+
+      {screen === "splash" && (
+        <SplashScreen
+          onSelectFarmer={() => navigate("/farmer-access", "farmer-access")}
+          onSelectSarpanch={() => navigate("/sarpanch/register", "sarpanch-register")}
+          onOpenSarpanchDashboard={() =>
+            navigate("/sarpanch/dashboard", "sarpanch-dashboard")
+          }
         />
       )}
 
-      {role === "verify" && (
+      {screen === "farmer-access" && (
+        <FarmerAccessScreen
+          onBack={() => navigate("/", "splash")}
+          onNewFarmer={() => navigate("/register", "farmer-register")}
+          onAlreadyRegistered={() => navigate("/login", "login")}
+          rememberedAccounts={rememberedAccounts}
+          onQuickContinue={(tenPhone) => {
+            rememberPhone(tenPhone);
+            setFarmerPhone(tenPhone);
+            navigate(`/f/${tenPhone}`, "farmer-dashboard", { phone: tenPhone });
+          }}
+          isOnline={pwa.isOnline}
+          canInstall={pwa.canInstall}
+          isInstalled={pwa.isInstalled}
+          onPromptInstall={pwa.promptInstall}
+        />
+      )}
+
+      {screen === "login" && (
+        <PhoneLoginScreen
+          plots={plots}
+          initialPhone={farmerPhone}
+          rememberedAccounts={rememberedAccounts}
+          onForgetPhone={forgetRememberedPhone}
+          onBack={() => navigate("/farmer-access", "farmer-access")}
+          onLoginSuccess={(tenPhone) => {
+            rememberPhone(tenPhone);
+            setFarmerPhone(tenPhone);
+            navigate(`/f/${tenPhone}`, "farmer-dashboard", { phone: tenPhone });
+          }}
+          onGoRegister={(prefillPhone) =>
+            navigate(
+              prefillPhone ? `/register?phone=${prefillPhone}` : "/register",
+              "farmer-register",
+              { phone: prefillPhone }
+            )
+          }
+          isOnline={pwa.isOnline}
+        />
+      )}
+
+      {screen === "farmer-register" && (
+        <FarmerRegisterFlow
+          initialPhone={routePhone || farmerPhone}
+          allPlots={plots}
+          clusterOffsets={clusterOffsets}
+          onBack={() => navigate("/farmer-access", "farmer-access")}
+          onAccountCreated={({ phone, account, createdPlots }) => {
+            addPlotsToState(createdPlots);
+            setAccounts((prev) => ({ ...prev, [phone]: account }));
+            rememberPhone(phone);
+            setFarmerPhone(phone);
+            navigate(`/f/${phone}`, "farmer-dashboard", { phone });
+          }}
+          isOnline={pwa.isOnline}
+        />
+      )}
+
+      {screen === "farmer-dashboard" && (
+        <FarmerDashboard
+          plots={plots}
+          clusterOffsets={clusterOffsets}
+          farmerPhone={activePhone}
+          accountMeta={activeAccountMeta}
+          selectedPlotId={selectedPlotId}
+          onSelectPlot={setSelectedPlotId}
+          checklistsByPlot={checklistsByPlot}
+          onToggleChecklistItem={handleToggleChecklistItem}
+          onUpdatePlotDialect={handleUpdatePlotDialect}
+          onAddMorePlots={() =>
+            navigate(
+              activePhone ? `/register?phone=${activePhone}` : "/register",
+              "farmer-register",
+              { phone: activePhone }
+            )
+          }
+          onOpenLeafTriage={() => setLeafModalOpen(true)}
+          onFeedbackRecorded={handleFeedbackRecorded}
+          onLogout={() => {
+            setFarmerPhone("");
+            navigate("/", "splash", { phone: "" });
+          }}
+          isOnline={pwa.isOnline}
+          canInstall={pwa.canInstall}
+          isInstalled={pwa.isInstalled}
+          onPromptInstall={pwa.promptInstall}
+        />
+      )}
+
+      {screen === "sarpanch-register" && (
+        <SarpanchRegisterFlow
+          allPlots={plots}
+          clusterOffsets={clusterOffsets}
+          onBack={() => navigate("/", "splash")}
+          onSarpanchCreated={({ sarpanch, createdPlots }) => {
+            addPlotsToState(createdPlots);
+            setSarpanchProfile(sarpanch);
+            navigate("/sarpanch/dashboard", "sarpanch-dashboard");
+          }}
+          isOnline={pwa.isOnline}
+        />
+      )}
+
+      {screen === "sarpanch-dashboard" && (
+        <SarpanchDashboard
+          plots={plots}
+          clusterOffsets={clusterOffsets}
+          feedbackHistory={feedbackHistory}
+          checklistsByPlot={checklistsByPlot}
+          sarpanchProfile={sarpanchProfile}
+          selectedPlotId={selectedPlotId}
+          onSelectPlot={setSelectedPlotId}
+          onEvaluationComplete={handleEvaluationComplete}
+          onPlotCreated={addPlotsToState}
+          onLogout={() => navigate("/", "splash")}
+          isOnline={pwa.isOnline}
+        />
+      )}
+
+      {screen === "verify" && (
         <MorningCheck
           plots={plots}
           clusterOffsets={clusterOffsets}
@@ -365,33 +444,54 @@ export default function App() {
           selectedPlotId={selectedPlotId}
           farmerPhone={farmerPhone}
           onFeedbackRecorded={handleFeedbackRecorded}
+          isOnline={pwa.isOnline}
         />
       )}
 
-      {role === "admin" && (
-        <AdminConsole
-          plots={plots}
-          clusterOffsets={clusterOffsets}
-          feedbackHistory={feedbackHistory}
-          triageHistory={triageHistory}
-          selectedPlotId={selectedPlotId}
-          onSelectPlot={setSelectedPlotId}
-          activeTab={adminTab}
-          onChangeTab={setAdminTab}
-          onEvaluationComplete={handleEvaluationComplete}
-          onPlotCreated={handlePlotCreated}
-          onFeedbackRecorded={handleFeedbackRecorded}
-          onAdjustClusterDelta={handleAdjustClusterDelta}
-          onOpenLeafTriage={() => setLeafModalOpen(true)}
-          onOpenMorningCheck={(phone) =>
-            navigateToRole("verify", { phone })
-          }
-        />
+      {screen === "admin" && (
+        <>
+          <TopRoleBar
+            role="admin"
+            isOnline={pwa.isOnline}
+            canInstall={pwa.canInstall}
+            isInstalled={pwa.isInstalled}
+            onPromptInstall={pwa.promptInstall}
+            showLogout
+            onLogout={() => navigate("/", "splash")}
+          />
+          <AdminConsole
+            plots={plots}
+            clusterOffsets={clusterOffsets}
+            feedbackHistory={feedbackHistory}
+            triageHistory={triageHistory}
+            selectedPlotId={selectedPlotId}
+            onSelectPlot={setSelectedPlotId}
+            activeTab={adminTab}
+            onChangeTab={setAdminTab}
+            onEvaluationComplete={handleEvaluationComplete}
+            onPlotCreated={addPlotsToState}
+            onFeedbackRecorded={handleFeedbackRecorded}
+            onAdjustClusterDelta={(clusterId, deltaLocal) =>
+              setClusterOffsets((prev) =>
+                prev.map((c) =>
+                  c.cluster_id === clusterId ? { ...c, delta_local: deltaLocal } : c
+                )
+              )
+            }
+            onOpenLeafTriage={() => setLeafModalOpen(true)}
+            onOpenMorningCheck={(plotId, phone) => {
+              navigate(`/verify?plot=${plotId}`, "verify", {
+                plot: plotId,
+                phone: normalizePhone10(phone || ""),
+              });
+            }}
+          />
+        </>
       )}
 
       <InstallBanner
         show={
-          role !== "verify" &&
+          screen !== "verify" &&
           pwa.hasNativePrompt &&
           !pwa.isInstalled &&
           !installBannerDismissed
@@ -410,13 +510,16 @@ export default function App() {
         onClose={() => pwa.setShowIosGuide(false)}
       />
 
-      <LeafTriageModal
-        isOpen={leafModalOpen}
-        onClose={() => setLeafModalOpen(false)}
-        defaultCrop={selectedPlot?.crop_type === "Tomato" ? "Tomato" : "Potato"}
-        farmerPov={role === "farmer"}
-        onTriageComplete={handleTriageComplete}
-      />
+      {leafModalOpen && (
+        <LeafTriageModal
+          isOpen={leafModalOpen}
+          onClose={() => setLeafModalOpen(false)}
+          defaultCrop={selectedPlot?.crop_type || "Potato"}
+          farmerPov={screen !== "admin"}
+          onTriageComplete={(item) => setTriageHistory((prev) => [item, ...prev])}
+        />
+      )}
+      </Suspense>
     </div>
   );
 }

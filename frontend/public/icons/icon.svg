@@ -1,34 +1,49 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#020617"/>
-    </linearGradient>
-    <linearGradient id="badge" x1="96" y1="64" x2="416" y2="448" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#0d9488"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <rect x="44" y="44" width="424" height="424" rx="88" fill="url(#badge)" opacity="0.16"/>
-  <!-- Protective Shield -->
+  <rect width="512" height="512" rx="112" fill="#FFFFFF" />
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="#DFF2DB" fill-opacity="0.35" />
+  <!-- Shield Emblem -->
   <path
-    d="M256 76L116 134V242C116 336 176 412 256 440C336 412 396 336 396 242V134L256 76Z"
-    fill="url(#badge)"
-    stroke="#6ee7b7"
-    stroke-width="12"
+    d="M256 72L108 134V246C108 344 172 418 256 446C340 418 404 344 404 246V134L256 72Z"
+    fill="#FFFFFF"
+    stroke="#0F5E2E"
+    stroke-width="24"
     stroke-linejoin="round"
   />
-  <!-- Leaf / Sprout inside shield -->
+  <!-- Sunlit golden hill -->
   <path
-    d="M256 168C208 184 184 228 192 276C200 318 232 340 256 340C280 340 312 318 320 276C328 228 304 184 256 168Z"
-    fill="#ecfdf5"
+    d="M126 306C168 258 240 242 388 266C386 304 366 346 336 376C276 348 196 340 126 306Z"
+    fill="#FEC84B"
+  />
+  <!-- Crop field ridges -->
+  <path
+    d="M132 318C194 274 278 276 376 318C354 366 308 406 256 426C204 406 156 366 132 318Z"
+    fill="#2E8B57"
   />
   <path
-    d="M256 188V336M256 264L292 232M256 288L222 258"
-    stroke="#047857"
+    d="M160 356C206 318 266 310 352 342"
+    stroke="#FFFFFF"
+    stroke-width="10"
+    stroke-linecap="round"
+  />
+  <path
+    d="M188 386C228 354 276 348 332 370"
+    stroke="#DFF2DB"
+    stroke-width="9"
+    stroke-linecap="round"
+  />
+  <!-- Sprout inside shield -->
+  <path
+    d="M256 266V186"
+    stroke="#0F5E2E"
     stroke-width="14"
     stroke-linecap="round"
-    stroke-linejoin="round"
+  />
+  <path
+    d="M256 218C256 184 288 158 320 162C318 196 292 222 256 218Z"
+    fill="#2E8B57"
+  />
+  <path
+    d="M256 232C256 198 224 172 192 176C194 210 220 236 256 232Z"
+    fill="#0F5E2E"
   />
 </svg>

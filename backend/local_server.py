@@ -7,6 +7,8 @@ Supports:
 """
 
 from datetime import datetime, timedelta, timezone
+from email.parser import BytesParser
+from email.policy import default as email_policy
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -23,6 +25,7 @@ from auth import (
     request_otp,
     verify_otp,
 )
+from chat_advisor import answer_fasal_salah_chat, transcribe_and_answer_audio
 from evaluate_frost_risk import (
     evaluate_plot_risk,
     group_alerts_by_phone,
@@ -169,6 +172,41 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            if self.path == "/api/chat-audio":
+                length = int(self.headers.get("Content-Length", "0"))
+                raw_body = self.rfile.read(length) if length > 0 else b""
+                ctype = self.headers.get("Content-Type", "")
+                audio_bytes = b""
+                filename = "voice-query.webm"
+                audio_ctype = "audio/webm"
+                fields = {}
+
+                if "multipart/form-data" in ctype and raw_body:
+                    msg = BytesParser(policy=email_policy).parsebytes(
+                        f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + raw_body
+                    )
+                    for part in msg.iter_parts():
+                        name = part.get_param("name", header="content-disposition")
+                        if name == "audio":
+                            audio_bytes = part.get_payload(decode=True) or b""
+                            filename = part.get_filename() or filename
+                            audio_ctype = part.get_content_type() or audio_ctype
+                        elif name:
+                            payload = part.get_payload(decode=True) or b""
+                            fields[name] = payload.decode("utf-8", errors="replace")
+
+                res = transcribe_and_answer_audio(
+                    audio_bytes=audio_bytes,
+                    filename=filename,
+                    content_type=audio_ctype,
+                    plot=json.loads(fields.get("plot") or "{}"),
+                    evaluation=json.loads(fields.get("evaluation") or "{}"),
+                    messages=json.loads(fields.get("messages") or "[]"),
+                    language=fields.get("language", "hindi"),
+                )
+                self._send_json(200, res)
+                return
+
             body = self._read_json()
 
             if self.path == "/api/auth/request-otp":
@@ -246,6 +284,8 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                     "area_value": area_val,
                     "area_unit": area_unit,
                     "area_acres": area_acres,
+                    "land_name": body.get("land_name", ""),
+                    "access_type": body.get("access_type", "individual"),
                     "dialect": (body.get("dialect") or "hindi").lower(),
                     "city_forecast_temp": 8.0,
                     "registered_by_user_id": auth_meta["registered_by_user_id"],
@@ -371,6 +411,16 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                     filename=body.get("filename", ""),
                     crop_type=body.get("crop_type", "Potato"),
                     demo_hint=body.get("demo_hint", ""),
+                )
+                self._send_json(200, res)
+                return
+
+            if self.path == "/api/chat":
+                res = answer_fasal_salah_chat(
+                    plot=body.get("plot") or {},
+                    evaluation=body.get("evaluation") or {},
+                    messages=body.get("messages") or [],
+                    language=body.get("language", "hindi"),
                 )
                 self._send_json(200, res)
                 return

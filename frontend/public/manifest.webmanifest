@@ -6,8 +6,8 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#020617",
-  "theme_color": "#020617",
+  "background_color": "#DFF2DB",
+  "theme_color": "#0F5E2E",
   "lang": "en-IN",
   "categories": ["agriculture", "weather", "utilities"],
   "icons": [

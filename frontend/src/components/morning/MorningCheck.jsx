@@ -2,61 +2,74 @@ import React, { useMemo, useState } from "react";
 import { Check, CheckCircle2, ShieldCheck, Snowflake } from "lucide-react";
 import { submitGroundTruthFeedback } from "../../services/api";
 import { normalizePhone10 } from "../../utils/routing";
+import { PastoralBottomHills, PastoralTopBar } from "../ui/PastoralChrome";
 
 const DIALECT_QUESTIONS = {
   hindi: {
     question: "क्या आज सुबह पत्तियों पर पाला दिखा?",
     subtitle: "Did you see frost on the leaves this morning?",
-    frostBtn: "पाला दिखा · Frost Seen",
-    safeBtn: "फसल सुरक्षित · Crop Safe",
+    frostHi: "पाला दिखा",
+    frostEn: "Frost Seen",
+    safeHi: "फसल सुरक्षित",
+    safeEn: "Crop Safe",
     irrigation: "मैंने कल शाम हल्की सिंचाई की थी।",
-    irrigationEn: "Evening Irrigation Done?",
-    saveBtn: "रिपोर्ट सेव करें · Save Ground Truth",
+    irrigationEn: "Evening irrigation completed",
+    selectHint: "ऊपर 'पाला दिखा' या 'फसल सुरक्षित' चुनें",
+    saveBtn: "रिपोर्ट सेव करें · Submit Check",
     thankYouTitle: "धन्यवाद! आपके गाँव का मौसम पूर्वानुमान अपडेट हो गया है।",
-    thankYouSub: "Thank you! Your village forecast is now updated.",
+    thankYouSub: "Thank you! Your village forecast and next advisory are now updated.",
   },
   bhojpuri: {
     question: "का आज बिहाने पत्ता पर पाला लउकल?",
     subtitle: "Did you see frost on the leaves this morning?",
-    frostBtn: "पाला लउकल · Frost Seen",
-    safeBtn: "फसल सुरक्षित बा · Crop Safe",
+    frostHi: "पाला लउकल",
+    frostEn: "Frost Seen",
+    safeHi: "फसल सुरक्षित बा",
+    safeEn: "Crop Safe",
     irrigation: "हम काल्ह साँझ के हल्का सिंचाई कइले रहीं।",
-    irrigationEn: "Evening Irrigation Done?",
-    saveBtn: "रिपोर्ट सेव करीं · Save Ground Truth",
+    irrigationEn: "Evening irrigation completed",
+    selectHint: "ऊपर 'पाला लउकल' भा 'फसल सुरक्षित' चुनीं",
+    saveBtn: "रिपोर्ट सेव करीं · Submit Check",
     thankYouTitle: "धन्यवाद! रउआ गाँव के मौसम जानकारी अपडेट हो गइल।",
-    thankYouSub: "Thank you! Your village forecast is now updated.",
+    thankYouSub: "Thank you! Your village forecast and next advisory are now updated.",
   },
   maithili: {
     question: "की आइ भोर पात पर पाला देखल गेल?",
     subtitle: "Did you see frost on the leaves this morning?",
-    frostBtn: "पाला देखल गेल · Frost Seen",
-    safeBtn: "फसल सुरक्षित अछि · Crop Safe",
+    frostHi: "पाला देखल गेल",
+    frostEn: "Frost Seen",
+    safeHi: "फसल सुरक्षित अछि",
+    safeEn: "Crop Safe",
     irrigation: "हम काल्हि सांझ हल्का पटवन कएने छलहुँ।",
-    irrigationEn: "Evening Irrigation Done?",
-    saveBtn: "रिपोर्ट सेव करू · Save Ground Truth",
+    irrigationEn: "Evening irrigation completed",
+    selectHint: "ऊपर 'पाला देखल गेल' वा 'फसल सुरक्षित' चुनू",
+    saveBtn: "रिपोर्ट सेव करू · Submit Check",
     thankYouTitle: "धन्यवाद! अहाँक गामक मौसम पूर्वानुमान अपडेट भऽ गेल।",
-    thankYouSub: "Thank you! Your village forecast is now updated.",
+    thankYouSub: "Thank you! Your village forecast and next advisory are now updated.",
   },
   english: {
     question: "Did you see frost on the leaves this morning?",
-    subtitle: "Morning verification helps improve your village forecast.",
-    frostBtn: "Frost Seen on Leaves",
-    safeBtn: "Crop Safe",
-    irrigation: "Evening Irrigation Done?",
+    subtitle: "Your reply improves tomorrow's village forecast.",
+    frostHi: "Frost Seen",
+    frostEn: "Leaves affected",
+    safeHi: "Crop Safe",
+    safeEn: "Healthy leaves",
+    irrigation: "Evening irrigation completed",
     irrigationEn: "I completed light irrigation last evening.",
-    saveBtn: "Save Ground Truth",
+    selectHint: "Select Frost Seen or Crop Safe above",
+    saveBtn: "Submit Check",
     thankYouTitle: "Thank you! Your village forecast is now updated.",
-    thankYouSub: "No further action needed today.",
+    thankYouSub: "Field response saved for tomorrow's advisory.",
   },
 };
 
-export default function MorningCheck({
+export function MorningCheckContent({
   plots,
   clusterOffsets,
-  routePhone,
-  routePlotId,
-  selectedPlotId,
-  farmerPhone,
+  routePhone = "",
+  routePlotId = "",
+  selectedPlotId = "",
+  farmerPhone = "",
   onFeedbackRecorded,
 }) {
   const targetPlots = useMemo(() => {
@@ -86,18 +99,15 @@ export default function MorningCheck({
   const primaryPlot = targetPlots[0];
   const dialect = (primaryPlot.dialect || "hindi").toLowerCase();
   const copy = DIALECT_QUESTIONS[dialect] || DIALECT_QUESTIONS.hindi;
-
   const allSelected = targetPlots.every((p) => Boolean(selections[p.plot_id]));
 
   const handleSelectOutcome = (plotId, outcome) => {
     setSelections((prev) => ({ ...prev, [plotId]: outcome }));
   };
 
-  const handleSaveGroundTruth = async () => {
+  const handleSubmit = async () => {
     if (!allSelected) return;
     setSubmitting(true);
-
-    // Maintain running cluster state across multiple plots in same cluster
     const clusterMap = new Map(clusterOffsets.map((c) => [c.cluster_id, { ...c }]));
 
     for (const plot of targetPlots) {
@@ -123,178 +133,201 @@ export default function MorningCheck({
     setSaved(true);
   };
 
-  return (
-    <div className="min-h-[calc(100vh-105px)] bg-[#F3F6F4] text-[#1E293B] flex items-start sm:items-center justify-center px-4 py-8">
-      <div className="w-full max-w-xl">
-        {saved ? (
-          <div className="bg-white rounded-3xl p-7 text-center shadow-[0_10px_35px_-10px_rgba(20,83,45,0.14)] space-y-4">
-            <div className="w-16 h-16 rounded-full bg-[#F0FDF4] text-[#16A34A] flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-10 h-10" />
-            </div>
-            <h1 className="text-2xl font-extrabold text-[#1E293B] font-devanagari leading-snug">
-              {copy.thankYouTitle}
-            </h1>
-            <p className="text-base font-medium text-slate-600">
-              {copy.thankYouSub}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setSelections({});
-                setSaved(false);
-              }}
-              className="min-h-[48px] px-6 rounded-2xl bg-[#F0F5F2] hover:bg-[#E2EDE6] text-base font-bold text-[#14532D] transition"
-            >
-              Submit Another Check
-            </button>
-          </div>
-        ) : (
-          <div className="bg-white rounded-3xl p-5 sm:p-6 shadow-[0_10px_35px_-10px_rgba(20,83,45,0.14)] space-y-5">
-            {/* Header & Question */}
-            <div className="border-b border-[#E5EBE7] pb-4 space-y-1.5">
-              {!isMultiPlot ? (
-                <>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#166534]">
-                    {primaryPlot.village}, {primaryPlot.district}
-                  </p>
-                  <h1 className="text-xl font-extrabold text-[#1E293B]">
-                    {primaryPlot.farmer_name} · {primaryPlot.crop_type}
-                  </h1>
-                </>
-              ) : (
-                <>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#166534]">
-                    {primaryPlot.village}, {primaryPlot.district} · {targetPlots.length} Plots
-                  </p>
-                  <h1 className="text-xl font-extrabold text-[#1E293B]">
-                    Morning Verification Checklist
-                  </h1>
-                </>
-              )}
-              <p className="text-xl font-extrabold text-[#1E293B] font-devanagari pt-1">
-                {copy.question}
-              </p>
-              {copy.subtitle && (
-                <p className="text-sm font-medium text-slate-600">{copy.subtitle}</p>
-              )}
-            </div>
-
-            {/* Branch A: Single Plot Screen vs Branch B: Unified Multi-Plot Checklist */}
-            {!isMultiPlot ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <button
-                  type="button"
-                  onClick={() => handleSelectOutcome(primaryPlot.plot_id, "FROST_SEEN")}
-                  className={`min-h-[76px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold inline-flex items-center justify-center gap-3 transition font-devanagari ${
-                    selections[primaryPlot.plot_id] === "FROST_SEEN"
-                      ? "bg-[#DC2626] border-[#DC2626] text-white shadow-md"
-                      : "bg-[#FEF2F2] border-[#DC2626]/50 text-[#DC2626] hover:border-[#DC2626]"
-                  }`}
-                >
-                  <Snowflake className="w-7 h-7 shrink-0" />
-                  <span>{copy.frostBtn}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectOutcome(primaryPlot.plot_id, "CROP_SAFE")}
-                  className={`min-h-[76px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold inline-flex items-center justify-center gap-3 transition font-devanagari ${
-                    selections[primaryPlot.plot_id] === "CROP_SAFE"
-                      ? "bg-[#16A34A] border-[#16A34A] text-white shadow-md"
-                      : "bg-[#F0FDF4] border-[#16A34A]/50 text-[#16A34A] hover:border-[#16A34A]"
-                  }`}
-                >
-                  <ShieldCheck className="w-7 h-7 shrink-0" />
-                  <span>{copy.safeBtn}</span>
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {targetPlots.map((p) => {
-                  const chosen = selections[p.plot_id];
-                  return (
-                    <div
-                      key={p.plot_id}
-                      className="rounded-2xl bg-[#F0F5F2] p-3.5 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-base font-extrabold text-[#1E293B]">
-                          {p.farmer_name} · {p.crop_type}
-                        </span>
-                        {chosen && (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#14532D]">
-                            <Check className="w-3.5 h-3.5" />
-                            Selected
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectOutcome(p.plot_id, "FROST_SEEN")}
-                          className={`min-h-[52px] px-3 rounded-xl border-2 text-sm font-extrabold inline-flex items-center justify-center gap-2 transition ${
-                            chosen === "FROST_SEEN"
-                              ? "bg-[#DC2626] border-[#DC2626] text-white shadow-sm"
-                              : "bg-white border-[#DC2626]/40 text-[#DC2626] hover:border-[#DC2626]"
-                          }`}
-                        >
-                          <Snowflake className="w-4 h-4 shrink-0" />
-                          <span>Frost Seen</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleSelectOutcome(p.plot_id, "CROP_SAFE")}
-                          className={`min-h-[52px] px-3 rounded-xl border-2 text-sm font-extrabold inline-flex items-center justify-center gap-2 transition ${
-                            chosen === "CROP_SAFE"
-                              ? "bg-[#16A34A] border-[#16A34A] text-white shadow-sm"
-                              : "bg-white border-[#16A34A]/40 text-[#16A34A] hover:border-[#16A34A]"
-                          }`}
-                        >
-                          <ShieldCheck className="w-4 h-4 shrink-0" />
-                          <span>Crop Safe</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Checkbox: Evening Irrigation Done? */}
-            <label className="min-h-[54px] rounded-2xl bg-[#F0F5F2] px-4 py-3 flex items-center gap-3.5 cursor-pointer hover:bg-[#E2EDE6] transition">
-              <input
-                type="checkbox"
-                checked={irrigationDone}
-                onChange={(e) => setIrrigationDone(e.target.checked)}
-                className="w-6 h-6 rounded border-slate-400 text-[#16A34A] focus:ring-[#16A34A] shrink-0"
-              />
-              <div>
-                <span className="block text-base font-bold text-[#1E293B] font-devanagari">
-                  {copy.irrigation}
-                </span>
-                {copy.irrigationEn && (
-                  <span className="block text-xs font-semibold text-slate-600">
-                    {copy.irrigationEn}
-                  </span>
-                )}
-              </div>
-            </label>
-
-            {/* Save Ground Truth */}
-            <button
-              type="button"
-              disabled={!allSelected || submitting}
-              onClick={handleSaveGroundTruth}
-              className="w-full min-h-[56px] px-5 rounded-2xl bg-[#14532D] hover:bg-[#166534] text-white text-base sm:text-lg font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-45 font-devanagari"
-            >
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>{submitting ? "Saving..." : copy.saveBtn}</span>
-            </button>
-          </div>
-        )}
+  if (saved) {
+    return (
+      <div className="bg-white rounded-2xl border border-[#2E8B57]/40 p-7 text-center shadow-[0_6px_24px_-8px_rgba(15,94,46,0.1)] space-y-4">
+        <div className="w-16 h-16 rounded-full bg-[#DFF2DB] text-[#0F5E2E] flex items-center justify-center mx-auto">
+          <CheckCircle2 className="w-10 h-10" />
+        </div>
+        <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#0F2E1A] font-devanagari leading-snug">
+          {copy.thankYouTitle}
+        </h2>
+        <p className="text-sm sm:text-base text-[#475569]">{copy.thankYouSub}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setSelections({});
+            setSaved(false);
+          }}
+          className="min-h-[48px] px-6 rounded-xl bg-[#DFF2DB] hover:bg-[#2E8B57]/20 text-sm font-bold text-[#0F5E2E] transition"
+        >
+          Submit Another Check
+        </button>
       </div>
+    );
+  }
+
+  return (
+    <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-[0_6px_24px_-8px_rgba(15,94,46,0.08)] overflow-x-clip">
+      <div className="bg-gradient-to-r from-[#DFF2DB]/55 to-[#FFF7EB]/65 border-b border-[#E5E7EB] px-4 sm:px-6 py-4 space-y-1">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-[#2E8B57]">
+          Morning Check · {primaryPlot.village}, {primaryPlot.district}
+        </p>
+        {!isMultiPlot ? (
+          <h2 className="font-display text-base sm:text-lg font-extrabold text-[#0F2E1A]">
+            {primaryPlot.farmer_name} · {primaryPlot.crop_type}
+          </h2>
+        ) : (
+          <h2 className="font-display text-base sm:text-lg font-extrabold text-[#0F2E1A]">
+            Morning Verification ({targetPlots.length} plots)
+          </h2>
+        )}
+        <p className="text-lg sm:text-xl font-extrabold text-[#0F2E1A] font-devanagari pt-1 leading-snug">
+          {copy.question}
+        </p>
+        <p className="text-xs sm:text-sm text-[#475569]">{copy.subtitle}</p>
+      </div>
+
+      <div className="p-4 sm:p-6 space-y-4">
+      {!isMultiPlot ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => handleSelectOutcome(primaryPlot.plot_id, "FROST_SEEN")}
+            className={`min-h-[68px] px-4 py-3.5 rounded-2xl border-2 flex items-center justify-center gap-3 transition font-devanagari ${
+              selections[primaryPlot.plot_id] === "FROST_SEEN"
+                ? "bg-[#E8503E] border-[#E8503E] text-white shadow-sm"
+                : "bg-[#FFF7EB] border-[#E8503E]/60 text-[#E8503E] hover:border-[#E8503E]"
+            }`}
+          >
+            <Snowflake className="w-6 h-6 shrink-0" />
+            <span className="text-left">
+              <span className="block text-base font-extrabold leading-tight">
+                {copy.frostHi}
+              </span>
+              <span className="block text-xs font-bold opacity-85">{copy.frostEn}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectOutcome(primaryPlot.plot_id, "CROP_SAFE")}
+            className={`min-h-[68px] px-4 py-3.5 rounded-2xl border-2 flex items-center justify-center gap-3 transition font-devanagari ${
+              selections[primaryPlot.plot_id] === "CROP_SAFE"
+                ? "bg-[#0F5E2E] border-[#0F5E2E] text-white shadow-sm"
+                : "bg-[#DFF2DB]/70 border-[#2E8B57]/45 text-[#0F5E2E] hover:border-[#2E8B57]"
+            }`}
+          >
+            <ShieldCheck className="w-6 h-6 shrink-0" />
+            <span className="text-left">
+              <span className="block text-base font-extrabold leading-tight">
+                {copy.safeHi}
+              </span>
+              <span className="block text-xs font-bold opacity-85">{copy.safeEn}</span>
+            </span>
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {targetPlots.map((p) => {
+            const chosen = selections[p.plot_id];
+            return (
+              <div
+                key={p.plot_id}
+                className="rounded-xl bg-[#FFF7EB]/70 border border-[#E5E7EB] p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm sm:text-base font-extrabold text-[#0F2E1A]">
+                    {p.farmer_name}
+                    {p.land_name ? ` · ${p.land_name}` : ""} · {p.crop_type}
+                  </span>
+                  {chosen && (
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0F5E2E]">
+                      <Check className="w-3.5 h-3.5" />
+                      Selected
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectOutcome(p.plot_id, "FROST_SEEN")}
+                    className={`min-h-[48px] px-3 rounded-xl border text-sm font-extrabold inline-flex items-center justify-center gap-2 transition ${
+                      chosen === "FROST_SEEN"
+                        ? "bg-[#E8503E] border-[#E8503E] text-white"
+                        : "bg-white border-[#E8503E]/55 text-[#E8503E] hover:bg-[#FFF7EB]"
+                    }`}
+                  >
+                    <Snowflake className="w-4 h-4 shrink-0" />
+                    <span>Frost Seen</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectOutcome(p.plot_id, "CROP_SAFE")}
+                    className={`min-h-[48px] px-3 rounded-xl border text-sm font-extrabold inline-flex items-center justify-center gap-2 transition ${
+                      chosen === "CROP_SAFE"
+                        ? "bg-[#0F5E2E] border-[#0F5E2E] text-white"
+                        : "bg-white border-[#2E8B57]/45 text-[#0F5E2E] hover:bg-[#DFF2DB]/60"
+                    }`}
+                  >
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>Crop Safe</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <label className="min-h-[50px] rounded-xl bg-[#DFF2DB]/60 border border-[#2E8B57]/25 px-3.5 py-2.5 flex items-center gap-3 cursor-pointer hover:bg-[#DFF2DB]/85 transition">
+        <input
+          type="checkbox"
+          checked={irrigationDone}
+          onChange={(e) => setIrrigationDone(e.target.checked)}
+          className="sr-only"
+        />
+        <span
+          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
+            irrigationDone
+              ? "bg-[#0F5E2E] border-[#0F5E2E] text-white"
+              : "bg-white border-[#94A3B8]"
+          }`}
+        >
+          {irrigationDone && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+        </span>
+        <div>
+          <span className="block text-sm font-bold text-[#0F2E1A] font-devanagari leading-snug">
+            {copy.irrigation}
+          </span>
+          {copy.irrigationEn && (
+            <span className="block text-xs text-[#475569]">{copy.irrigationEn}</span>
+          )}
+        </div>
+      </label>
+
+      <button
+        type="button"
+        disabled={!allSelected || submitting}
+        onClick={handleSubmit}
+        className={`w-full min-h-[48px] px-5 rounded-xl text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 transition font-devanagari ${
+          allSelected
+            ? "bg-[#0F5E2E] hover:bg-[#2E8B57] text-white shadow-sm"
+            : "bg-[#F1F5F9] border border-[#E5E7EB] text-[#64748B] cursor-not-allowed"
+        }`}
+      >
+        <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <span>
+          {submitting ? "Saving..." : allSelected ? copy.saveBtn : copy.selectHint}
+        </span>
+      </button>
+      </div>
+    </div>
+  );
+}
+
+export default function MorningCheck(props) {
+  return (
+    <div className="min-h-screen overflow-y-auto bg-gradient-to-b from-[#DFF2DB]/45 via-[#F8FBF9] to-[#FFFFFF] flex flex-col">
+      <PastoralTopBar isOnline={props.isOnline} onGoHome={props.onGoHome} />
+      <main className="flex-1 flex items-center justify-center px-4 py-8">
+        <div className="w-full max-w-xl">
+          <MorningCheckContent {...props} />
+        </div>
+      </main>
+      <PastoralBottomHills />
     </div>
   );
 }

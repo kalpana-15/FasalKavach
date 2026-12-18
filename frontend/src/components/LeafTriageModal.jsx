@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from "react";
-import { Camera, Upload, Volume2, X, Sparkles, CheckCircle2, AlertTriangle } from "lucide-react";
+import { Camera, Upload, Volume2, Square, X, Sparkles, CheckCircle2, AlertTriangle } from "lucide-react";
 import { analyzeLeafPhoto } from "../services/api";
-import { speakVoiceText, stopVoicePlayback } from "../utils/voice";
+import {
+  playAdvisoryAudio,
+  stopAdvisoryAudio,
+  subscribeAudioPlayer,
+} from "../utils/audioPlayer";
+import { LeafTriageEmptyIllustration } from "./ui/PastoralChrome";
+
+const WAVE_BARS = [32, 62, 86, 44, 92, 58, 76, 40, 82, 50, 70, 42];
 
 const DEMO_SAMPLES = [
   {
@@ -36,7 +43,15 @@ export default function LeafTriageModal({
   const [fileMeta, setFileMeta] = useState({ name: "", type: "image/jpeg", base64: "" });
   const [loading, setLoading] = useState(false);
   const [verdict, setVerdict] = useState(null);
-  const [speaking, setSpeaking] = useState(false);
+  const [audioState, setAudioState] = useState({
+    activeId: null,
+    isPlaying: false,
+    mode: "idle",
+    progress: 0,
+    message: "",
+  });
+
+  useEffect(() => subscribeAudioPlayer(setAudioState), []);
 
   useEffect(() => {
     setCropType(defaultCrop);
@@ -44,10 +59,11 @@ export default function LeafTriageModal({
 
   useEffect(() => {
     if (!isOpen) {
-      stopVoicePlayback();
-      setSpeaking(false);
+      stopAdvisoryAudio();
     }
   }, [isOpen]);
+
+  const speaking = audioState.isPlaying && audioState.activeId === "leaf-verdict";
 
   if (!isOpen) return null;
 
@@ -68,6 +84,7 @@ export default function LeafTriageModal({
   };
 
   const runTriage = async (demoHint = "", overrideCrop = cropType) => {
+    stopAdvisoryAudio();
     setLoading(true);
     const res = await analyzeLeafPhoto({
       imageBase64: fileMeta.base64,
@@ -88,15 +105,10 @@ export default function LeafTriageModal({
 
   const speakVerdict = () => {
     if (!verdict) return;
-    if (speaking) {
-      stopVoicePlayback();
-      setSpeaking(false);
-      return;
-    }
-    setSpeaking(true);
-    speakVoiceText(verdict.verdict_lines_hi.join(" "), {
+    playAdvisoryAudio({
+      id: "leaf-verdict",
+      text: verdict.verdict_lines_hi.join(" "),
       dialect: "hindi",
-      onEnd: () => setSpeaking(false),
     });
   };
 
@@ -105,7 +117,7 @@ export default function LeafTriageModal({
   return (
     <div
       className={`fixed inset-0 z-50 backdrop-blur-sm flex items-center justify-center p-4 ${
-        isLight ? "bg-[#14532D]/25" : "bg-slate-950/80"
+        isLight ? "bg-[#0F5E2E]/25" : "bg-slate-950/80"
       }`}
     >
       <div
@@ -123,7 +135,7 @@ export default function LeafTriageModal({
           <div className="flex items-center gap-3">
             <div
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                isLight ? "bg-[#F0F5F2] text-[#14532D]" : "bg-emerald-500/15 text-emerald-400"
+                isLight ? "bg-[#DFF2DB] text-[#0F5E2E]" : "bg-emerald-500/15 text-emerald-400"
               }`}
             >
               <Camera className="w-5 h-5" />
@@ -151,7 +163,7 @@ export default function LeafTriageModal({
             aria-label="Close Leaf Triage"
             className={`min-w-[48px] min-h-[48px] flex items-center justify-center rounded-xl transition ${
               isLight
-                ? "text-slate-500 hover:text-[#14532D] hover:bg-[#F0F5F2]"
+                ? "text-slate-500 hover:text-[#0F5E2E] hover:bg-[#DFF2DB]"
                 : "text-slate-400 hover:text-white hover:bg-slate-800"
             }`}
           >
@@ -185,10 +197,10 @@ export default function LeafTriageModal({
                     className={`min-h-[44px] px-2.5 rounded-xl text-xs font-bold font-devanagari transition ${
                       isLight
                         ? active
-                          ? "bg-[#14532D] text-white shadow-sm"
-                          : "bg-[#F0F5F2] text-[#1E293B] hover:bg-[#E2EDE6]"
+                          ? "bg-[#0F5E2E] text-white shadow-sm"
+                          : "bg-[#DFF2DB]/65 text-[#0F2E1A] hover:bg-[#DFF2DB]"
                         : active
-                        ? "bg-emerald-600 text-white"
+                        ? "bg-[#2E8B57] text-white"
                         : "bg-slate-950 border border-slate-700 text-slate-300"
                     }`}
                   >
@@ -203,8 +215,8 @@ export default function LeafTriageModal({
           <label
             className={`block border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition ${
               isLight
-                ? "border-[#166534]/30 hover:border-[#14532D] bg-[#F0F5F2]"
-                : "border-slate-700 hover:border-emerald-500/60 bg-slate-950/60"
+                ? "border-[#2E8B57]/35 hover:border-[#0F5E2E] bg-[#FFF7EB]/70"
+                : "border-slate-700 hover:border-[#2E8B57] bg-slate-950/60"
             }`}
           >
             <input
@@ -225,21 +237,21 @@ export default function LeafTriageModal({
                 />
                 <div
                   className={`text-xs font-semibold ${
-                    isLight ? "text-[#166534]" : "text-emerald-300"
+                    isLight ? "text-[#0F5E2E]" : "text-emerald-300"
                   }`}
                 >
                   {fileMeta.name} · Tap to change photo
                 </div>
               </div>
             ) : (
-              <div className="py-3 space-y-2">
-                <div
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
-                    isLight ? "bg-white text-[#14532D] shadow-sm" : "text-emerald-400"
-                  }`}
-                >
-                  <Upload className="w-6 h-6" />
-                </div>
+              <div className="py-2 space-y-2">
+                {isLight ? (
+                  <LeafTriageEmptyIllustration />
+                ) : (
+                  <div className="w-12 h-12 rounded-2xl flex items-center justify-center mx-auto text-[#2E8B57]">
+                    <Upload className="w-6 h-6" />
+                  </div>
+                )}
                 <div
                   className={`text-sm font-bold ${
                     isLight ? "text-[#1E293B]" : "text-white"
@@ -265,7 +277,7 @@ export default function LeafTriageModal({
               disabled={loading}
               className={`w-full min-h-[50px] py-2.5 rounded-2xl text-sm sm:text-base font-extrabold text-white transition ${
                 isLight
-                  ? "bg-[#14532D] hover:bg-[#166534] shadow-sm"
+                  ? "bg-[#0F5E2E] hover:bg-[#0F5E2E] shadow-sm"
                   : "bg-emerald-600 hover:bg-emerald-500"
               }`}
             >
@@ -306,7 +318,7 @@ export default function LeafTriageModal({
             <div
               className={`rounded-2xl p-4 space-y-3 ${
                 isLight
-                  ? "bg-[#F0F5F2]"
+                  ? "bg-[#DFF2DB]"
                   : "bg-slate-950 border border-slate-700"
               }`}
             >
@@ -340,18 +352,41 @@ export default function LeafTriageModal({
                 <button
                   type="button"
                   onClick={speakVerdict}
-                  className={`inline-flex items-center gap-1.5 px-4 min-h-[48px] rounded-xl text-xs font-bold text-white transition ${
+                  className={`inline-flex items-center gap-1.5 px-4 min-h-[48px] rounded-xl text-xs font-bold text-white shrink-0 transition ${
                     isLight
                       ? speaking
-                        ? "bg-[#DC2626]"
-                        : "bg-[#14532D] hover:bg-[#166534]"
-                      : "bg-emerald-600 hover:bg-emerald-500"
+                        ? "bg-[#E8503E]"
+                        : "bg-[#0F5E2E] hover:bg-[#2E8B57]"
+                      : speaking
+                      ? "bg-[#E8503E]"
+                      : "bg-[#2E8B57] hover:bg-[#0F5E2E]"
                   }`}
                 >
-                  <Volume2 className="w-4 h-4" />
-                  {speaking ? "Stop Audio" : "Listen · सुनें"}
+                  {speaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  <span className="font-devanagari">
+                    {speaking ? "Stop / रोकें" : "Listen to Verdict · सुनें"}
+                  </span>
                 </button>
               </div>
+
+              {speaking && (
+                <div className="flex items-center gap-1.5 h-5 px-2">
+                  {WAVE_BARS.map((h, i) => (
+                    <span
+                      key={i}
+                      style={{
+                        height: `${Math.max(28, (h + (audioState.progress % 31) + i * 9) % 96)}%`,
+                      }}
+                      className={`w-1.5 rounded-full transition-all duration-200 ${
+                        isLight ? "bg-[#2E8B57] animate-pulse" : "bg-emerald-400 animate-pulse"
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
+              {audioState.mode === "unsupported" && audioState.message && (
+                <p className="text-xs text-[#D97706] font-medium">{audioState.message}</p>
+              )}
 
               <ul className="space-y-2 text-sm font-devanagari">
                 {verdict.verdict_lines_hi.map((line, i) => (
@@ -363,7 +398,7 @@ export default function LeafTriageModal({
                   >
                     <Sparkles
                       className={`w-4 h-4 shrink-0 mt-0.5 ${
-                        isLight ? "text-[#166534]" : "text-emerald-400"
+                        isLight ? "text-[#0F5E2E]" : "text-emerald-400"
                       }`}
                     />
                     <span>{line}</span>

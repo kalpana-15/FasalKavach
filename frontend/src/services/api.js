@@ -55,11 +55,12 @@ function calculateDewPoint(tempC, rhPct) {
 }
 
 async function tryFetchBackend(path, options = {}) {
-  if (!API_BASE_URL) return null;
+  const base = API_BASE_URL || (import.meta.env.DEV ? "" : null);
+  if (base === null) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(`${API_BASE_URL}${path}`, {
+    const timer = setTimeout(() => controller.abort(), 1800);
+    const res = await fetch(`${base}${path}`, {
       ...options,
       headers: {
         "Content-Type": "application/json",
@@ -750,3 +751,450 @@ export async function analyzeLeafPhoto({ imageBase64, mediaType, filename, cropT
     ...verdicts[category],
   };
 }
+
+export function buildGreetingMessage(plot = {}, evaluation = {}, language = "hindi") {
+  const lang = String(language || plot.dialect || "hindi").toLowerCase();
+  const firstName = (plot.farmer_name || "किसान").split(" ")[0];
+  const crop = plot.crop_type || "Potato";
+  const cropHi = CROP_HI[crop] || crop;
+  const stage = plot.growth_stage || "Vegetative";
+  const village = plot.village || "आपके गाँव";
+  const risk = evaluation.risk_level || "SAFE";
+  const impact = evaluation.time_to_impact_hour || "~3:00 AM";
+  const tMin = evaluation.adjusted_t_min ?? 3.5;
+
+  let text = "";
+  if (lang === "english") {
+    const riskSummary =
+      risk === "CRITICAL_FROST"
+        ? `Critical Frost alert tonight (${tMin}°C min, likely impact around ${impact}).`
+        : risk === "BLIGHT_WATCH"
+        ? `Blight Watch is active tonight due to dense fog and high humidity.`
+        : `tonight's microclimate looks Safe (${tMin}°C min).`;
+    text = `Namaste ${firstName} ji! I'm your FasalKavach advisor for your ${crop} (${stage}) plot in ${village} — ${riskSummary} Tap a question or press the mic to ask by voice.`;
+  } else if (lang === "bhojpuri") {
+    const riskBho =
+      risk === "CRITICAL_FROST"
+        ? `आज रात पाला के गंभीर खतरा बा (न्यूनतम ${tMin}°C, असर लगभग ${impact})।`
+        : risk === "BLIGHT_WATCH"
+        ? `आज घना कोहरा आ बेसी नमी से झुलसा रोग (Blight Watch) के निगरानी बा।`
+        : `आज रात मौसम सुरक्षित बा (न्यूनतम ${tMin}°C)।`;
+    text = `प्रणाम ${firstName} जी! ${village} में रउआ ${cropHi} (${stage}) खेत खातिर ${riskBho} नीचे के सवाल छुईं भा माइक दबा के भोजपुरी/हिंदी में बोलीं।`;
+  } else if (lang === "maithili") {
+    const riskMai =
+      risk === "CRITICAL_FROST"
+        ? `आइ राति पालाक गंभीर खतरा अछि (न्यूनतम ${tMin}°C, असर लगभग ${impact})।`
+        : risk === "BLIGHT_WATCH"
+        ? `आइ घना कुहेस आ बेसी नमी सं झुलसा रोगक निगरानी सक्रिय अछि।`
+        : `आइ राति मौसम सुरक्षित अछि (न्यूनतम ${tMin}°C)।`;
+    text = `प्रणाम ${firstName} जी! ${village} मे अहाँक ${cropHi} (${stage}) खेत लेल ${riskMai} नीचाँक प्रश्न चुनू वा माइक दबा कऽ अपन भाषा मे पूछू।`;
+  } else {
+    const riskHi =
+      risk === "CRITICAL_FROST"
+        ? `आज रात गंभीर पाले की चेतावनी है (न्यूनतम ${tMin}°C, संभावित असर लगभग ${impact})।`
+        : risk === "BLIGHT_WATCH"
+        ? `आज घने कोहरे और अधिक नमी के कारण झुलसा रोग (Blight Watch) की निगरानी सक्रिय है।`
+        : `आज रात मौसम सुरक्षित है (न्यूनतम ${tMin}°C)।`;
+    text = `नमस्ते ${firstName} जी! ${village} में आपकी ${cropHi} (${stage}) की फसल के लिए ${riskHi} नीचे दिए सवाल चुनें या माइक दबाकर पूछें।`;
+  }
+
+  const starterChips =
+    risk === "CRITICAL_FROST"
+      ? [
+          {
+            id: "starter-irr",
+            label: lang === "english" ? "How to irrigate tonight?" : lang === "bhojpuri" ? "साँझ के पानी कइसे दीं?" : lang === "maithili" ? "सांझ मे पटवन कोना करू?" : "शाम को सिंचाई कैसे करें?",
+            query: lang === "english" ? "How and when should I irrigate tonight?" : lang === "bhojpuri" ? "आज साँझ के सिंचाई कब आ कितना करीं?" : lang === "maithili" ? "आइ सांझ मे पटवन कहिया आ कतेक करू?" : "आज शाम सिंचाई कब और कितनी करें?",
+          },
+          {
+            id: "starter-urea",
+            label: lang === "english" ? "Spray urea today?" : lang === "bhojpuri" ? "आज यूरिया छींटीं?" : lang === "maithili" ? "आइ यूरिया छीटब?" : "क्या आज यूरिया छिड़कें?",
+            query: lang === "english" ? "Should I spray urea today?" : lang === "bhojpuri" ? "का आज यूरिया छींटल ठीक रही?" : lang === "maithili" ? "की आइ यूरिया छीटब ठीक रहत?" : "क्या आज यूरिया छिड़कें?",
+          },
+          {
+            id: "starter-morning",
+            label: lang === "english" ? "Tomorrow morning check?" : lang === "bhojpuri" ? "बिहाने खेत में का देखीं?" : lang === "maithili" ? "भोर मे की जांच करू?" : "कल सुबह खेत में क्या देखें?",
+            query: lang === "english" ? "What should I check tomorrow morning?" : lang === "bhojpuri" ? "काल्ह बिहाने खेत में का देखे के बा?" : lang === "maithili" ? "काल्हि भोर खेत मे की देखब?" : "कल सुबह खेत में क्या देखें?",
+          },
+        ]
+      : risk === "BLIGHT_WATCH"
+      ? [
+          {
+            id: "starter-fog",
+            label: lang === "english" ? "Is tonight's fog risky?" : lang === "bhojpuri" ? "कोहरा से खतरा बा?" : lang === "maithili" ? "कुहेस सं खतरा अछि?" : "क्या आज के कोहरे से खतरा है?",
+            query: lang === "english" ? "Is tonight's fog dangerous for my crop?" : lang === "bhojpuri" ? "का आज के कोहरा फसल खातिर खतरनाक बा?" : lang === "maithili" ? "की आइ के कुहेस फसल लेल खतरनाक अछि?" : "क्या आज का कोहरा फसल के लिए खतरनाक है?",
+          },
+          {
+            id: "starter-urea",
+            label: lang === "english" ? "Urea or fungicide?" : lang === "bhojpuri" ? "यूरिया भा दवाई छींटीं?" : lang === "maithili" ? "यूरिया वा दवा छीटब?" : "यूरिया या दवा छिड़कें?",
+            query: lang === "english" ? "Can I apply urea or fungicide today?" : lang === "bhojpuri" ? "का यूरिया भा झुलसा के दवाई छींटीं?" : lang === "maithili" ? "की यूरिया वा झुलसाक दवा छीटब?" : "क्या यूरिया या दवा छिड़कें?",
+          },
+          {
+            id: "starter-morning",
+            label: lang === "english" ? "Spot blight at dawn?" : lang === "bhojpuri" ? "बिहाने झुलसा कइसे चीन्हीं?" : lang === "maithili" ? "भोर मे झुलसा कोना चीन्ही?" : "सुबह झुलसा कैसे पहचानें?",
+            query: lang === "english" ? "How do I check for blight tomorrow morning?" : lang === "bhojpuri" ? "बिहाने झुलसा रोग के जांच कइसे करीं?" : lang === "maithili" ? "भोर मे झुलसा रोगक जांच कोना करू?" : "सुबह झुलसा रोग की पहचान कैसे करें?",
+          },
+        ]
+      : [
+          {
+            id: "starter-urea",
+            label: lang === "english" ? "Best fertilizer time?" : lang === "bhojpuri" ? "खाद छींटे के सही समय?" : lang === "maithili" ? "खाद छीटबाक सही समय?" : "खाद का सही समय?",
+            query: lang === "english" ? "When is the best time to spray fertilizer?" : "खाद या छिड़काव का सही समय क्या है?",
+          },
+          {
+            id: "starter-irr",
+            label: lang === "english" ? "Irrigate tonight?" : lang === "bhojpuri" ? "आज पानी दीं?" : lang === "maithili" ? "आइ पटवन करू?" : "क्या आज रात सिंचाई करें?",
+            query: lang === "english" ? "Do I need to irrigate tonight?" : "क्या आज रात सिंचाई की जरूरत है?",
+          },
+          {
+            id: "starter-morning",
+            label: lang === "english" ? "Morning crop check?" : lang === "bhojpuri" ? "बिहाने के जांच?" : lang === "maithili" ? "भोरुक जांच?" : "सुबह खेत जांच?",
+            query: lang === "english" ? "What morning checks should I do?" : "सुबह खेत की सामान्य जांच कैसे करें?",
+          },
+        ];
+
+  return {
+    id: `bot-greeting-${plot.plot_id || "default"}`,
+    role: "bot",
+    topic: "greeting",
+    text,
+    followUps: starterChips,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function inferConversationTopic(userText = "", messages = []) {
+  const q = String(userText || "").toLowerCase();
+
+  // Direct intent matches (Hindi Devanagari + Bhojpuri/Maithili + Romanized Hinglish + English)
+  if (/fungicide|mancozeb|dawa|davai|medicine|फफूंद|दवा|दवाई/.test(q)) {
+    return "spray_fungicide";
+  }
+  if (/urea|fertilizer|nitrogen|potash|khad|yuriya|chhidk|chhit|यूरिया|खाद|पोटाश|छीट|छिड़क/.test(q)) {
+    return "urea";
+  }
+  if (/irrigat|water|moisture|drain|sinch|pani|paani|patwan|सिंच|पानी|पटवन|नमी|मेड़/.test(q)) {
+    return "irrigation";
+  }
+  if (/fog|humidity|blight|fung|spot|yellow|kohra|kuhes|jhulsa|कोहरा|कुहेस|झुलसा|धब्ब|पीला|सड़/.test(q)) {
+    return "fog_blight";
+  }
+  if (/frost|cold|freeze|temp|nursery|mulch|pala|paala|thand|पाला|ठंड|पौध|लउक|पुआल/.test(q)) {
+    return "frost";
+  }
+  if (/morning|tomorrow|dawn|check|report|subah|bihan|bihane|bhor|kal|kaalh|सुबह|कल|काल्ह|बिहाने|भोर|जांच/.test(q)) {
+    return "morning_check";
+  }
+
+  // Context-aware follow-up detection ("How much?", "Why?", "When?", "What next?")
+  const lastBot = [...messages].reverse().find((m) => m.role === "bot" && m.topic);
+  const lastTopic = lastBot?.topic || "general";
+
+  if (/how much|quantity|dose|kitna|ketna|katek|kab|kahiya|when|time|how|kaise|kona|why|kyon|kyo|kaahe|kahe|after|then|कितन|केतन|कतेक|कब|कहिया|कैसे|कोना|क्यों|काहे|बाद/.test(q)) {
+    return lastTopic;
+  }
+
+  return lastTopic !== "greeting" ? lastTopic : "general";
+}
+
+function buildLocalMultiTurnReply({ plot = {}, evaluation = {}, messages = [], language = "hindi" }) {
+  const lang = String(language || plot.dialect || "hindi").toLowerCase();
+  const isEn = lang === "english";
+  const isBho = lang === "bhojpuri";
+  const isMai = lang === "maithili";
+
+  const pickLang = (en, hi, bho, mai) => {
+    if (isEn) return en;
+    if (isBho) return bho;
+    if (isMai) return mai;
+    return hi;
+  };
+
+  const lastUser = [...messages].reverse().find((m) => m.role === "user");
+  const query = lastUser?.text || "";
+  const qLower = query.toLowerCase();
+  const topic = inferConversationTopic(query, messages);
+
+  const crop = plot.crop_type || "Potato";
+  const cropHi = CROP_HI[crop] || crop;
+  const stage = plot.growth_stage || "Vegetative";
+  const risk = evaluation.risk_level || "SAFE";
+  const tMin = evaluation.adjusted_t_min ?? 3.5;
+  const rh = evaluation.relative_humidity_pct ?? 85;
+  const wind = evaluation.wind_speed_kmh ?? 3.0;
+  const precip = Number(evaluation.precipitation_mm ?? 0);
+  const fogHrs = evaluation.continuous_fog_hours ?? 4;
+  const impact = evaluation.time_to_impact_hour || "~3:00 AM";
+  const windowStr = evaluation.safe_window?.action_window || "4:30 PM – 6:45 PM";
+
+  const isWhy = /why|kyon|kyo|kaahe|kahe|reason|क्यों|काहे|कारण/.test(qLower);
+  const isHowMuch = /how much|quantity|dose|kitna|ketna|katek|कितन|केतन|कतेक|मात्रा/.test(qLower);
+
+  let reply = "";
+  let followUps = [];
+
+  if (topic === "urea") {
+    if (isWhy) {
+      reply = pickLang(
+        `Urea pushes soft, watery new leaves on ${crop} (${stage}), which freeze faster around ${impact} (${tMin}°C) and invite Late Blight spores at ${rh}% humidity. Wait until daytime sun clears fog.`,
+        `यूरिया से ${cropHi} (${stage}) की पत्तियां नरम और पानी भरी हो जाती हैं, जिससे ${tMin}°C पर पाला जल्दी मारता है और ${rh}% नमी में झुलसा तेजी से फैलता है। धूप निकलने तक रुकें।`,
+        `यूरिया डलला से ${cropHi} (${stage}) के पत्ता नरम हो जाला, जवना पर ${tMin}°C ठंड में पाला जल्दी लागेला आ ${rh}% नमी में झुलसा बढ़ जाला। मौसम साफ होखला पर ही खाद दीं।`,
+        `यूरिया सं ${cropHi} (${stage}) के पात नरम आ रसदार भऽ जाइत अछि, जे ${tMin}°C पर पाला आ ${rh}% नमी मे झुलसा जल्दी पकड़ैत अछि। रौद निकलला पर ही प्रयोग करू।`
+      );
+    } else if (risk === "CRITICAL_FROST" || risk === "BLIGHT_WATCH") {
+      reply = pickLang(
+        `Skip urea today on ${crop} (${stage}) — ${risk === "CRITICAL_FROST" ? `frost risk (${tMin}°C)` : `high humidity (${rh}%)`} makes nitrogen harmful right now. Protect leaves until morning.`,
+        `आज ${cropHi} (${stage}) में यूरिया बिल्कुल न डालें — ${risk === "CRITICAL_FROST" ? `पाले (${tMin}°C)` : `अधिक नमी (${rh}%)`} में यूरिया से फसल कमजोर होगी।`,
+        `आज ${cropHi} (${stage}) में यूरिया मत छींटीं — ${risk === "CRITICAL_FROST" ? `पाला (${tMin}°C)` : `बेसी नमी (${rh}%)`} के समय यूरिया से पत्ता खराब हो सकेला।`,
+        `आइ ${cropHi} (${stage}) खेत मे यूरिया नहि छीटब — ${risk === "CRITICAL_FROST" ? `पाला (${tMin}°C)` : `बेसी नमी (${rh}%)`} मे यूरिया सं पात कमजोर पड़त।`
+      );
+    } else {
+      reply = pickLang(
+        `Tonight is SAFE (${tMin}°C), but skip evening spraying now (wind ${wind} km/h). Apply balanced fertilizer tomorrow morning 7 AM – 10 AM.`,
+        `आज रात मौसम सुरक्षित है (${tMin}°C), पर अभी शाम को छिड़काव न करें। कल सुबह 7 से 10 बजे शांत हवा (${wind} km/h) में खाद दे सकते हैं।`,
+        `आज रात मौसम सुरक्षित बा (${tMin}°C), बाकि साँझ के मत छींटीं। काल्ह बिहाने 7 से 10 बजे शांत हवा में खाद दीं।`,
+        `आइ राति मौसम सुरक्षित अछि (${tMin}°C), मुदा सांझ मे नहि छीटब। काल्हि भोर 7 सं 10 बजे शांत हवा मे खाद दऽ सकैत छी।`
+      );
+    }
+    followUps = [
+      {
+        id: "fu-urea-why",
+        label: pickLang("Why skip urea?", "यूरिया क्यों नहीं?", "यूरिया काहे ना छींटीं?", "यूरिया किएक नहि?"),
+        query: pickLang("Why should I skip urea today?", "आज यूरिया क्यों नहीं डालें?", "आज यूरिया काहे मत छींटीं?", "आइ यूरिया किएक नहि छीटब?"),
+      },
+      {
+        id: "fu-irr",
+        label: pickLang("Irrigate tonight?", "आज सिंचाई करें?", "आज पानी दीं?", "आइ पटवन करू?"),
+        query: pickLang("Should I irrigate tonight?", "क्या आज सिंचाई करें?", "का आज सिंचाई करीं?", "की आइ पटवन करू?"),
+      },
+    ];
+  } else if (topic === "spray_fungicide") {
+    if (isHowMuch) {
+      reply = pickLang(
+        `Mix 2 grams Mancozeb 75% WP per liter of clean water (about 300–400g in 150–200L per acre) and spray evenly on lower and upper ${crop} leaves once fog lifts.`,
+        `प्रति लीटर साफ पानी में 2 ग्राम मैनकोज़ेब 75% WP मिलाएं (लगभग 150–200 लीटर पानी प्रति एकड़) और कोहरा हटने के बाद पत्तियों पर हल्का छिड़काव करें।`,
+        `1 लीटर साफ पानी में 2 ग्राम मैनकोज़ेब 75% WP मिलाईं (एक एकड़ खातिर करीब 150-200 लीटर घोल) आ कोहरा हटला के बादे पत्ता पर छिड़कीं।`,
+        `1 लीटर साफ पानि मे 2 ग्राम मैनकोज़ेब 75% WP मिलाउ (प्रति एकड़ लगभग 150-200 लीटर घोल) आ कुहेस हटलाक बाद पात पर छिड़काव करू।`
+      );
+    } else {
+      reply = pickLang(
+        `If dark blight patches appear on ${crop}, spray Mancozeb 75% WP (2g/L) tomorrow morning 9 AM – 11 AM after fog clears and leaves dry.`,
+        `यदि ${cropHi} की पत्तियों पर काले धब्बे दिखें, तो कल सुबह 9–11 बजे कोहरा हटने के बाद मैनकोज़ेब 75% WP (2 ग्राम/लीटर) का छिड़काव करें।`,
+        `अगर ${cropHi} के पत्ता पर काला दाग लउके, त काल्ह बिहाने 9 से 11 बजे कोहरा साफ भइला पर मैनकोज़ेब (2 ग्राम/लीटर) के छिड़काव करीं।`,
+        `यदि ${cropHi} पात पर करिया दाग देखाय, तँ काल्हि भोर 9 सं 11 बजे कुहेस साफ भेला पर मैनकोज़ेब (2 ग्राम/लीटर) छीटब।`
+      );
+    }
+    followUps = [
+      {
+        id: "fu-dose",
+        label: pickLang("How much dose?", "कितनी मात्रा मिलाएं?", "कितना दवाई मिलाईं?", "कतेक मात्रा मिलाउ?"),
+        query: pickLang("How much spray dose per liter?", "कितना पानी और दवा मिलाएं?", "कितना दवाई आ पानी मिलाईं?", "कतेक पानि आ दवा मिलाउ?"),
+      },
+      {
+        id: "fu-morning",
+        label: pickLang("Morning leaf check?", "सुबह पत्ती कैसे जांचें?", "बिहाने पत्ता कइसे देखीं?", "भोर मे पात कोना देखब?"),
+        query: pickLang("How to inspect leaves tomorrow morning?", "कल सुबह पत्ती की जांच कैसे करें?", "काल्ह बिहाने पत्ता कइसे जांचीं?", "काल्हि भोर पात कोना जांचब?"),
+      },
+    ];
+  } else if (topic === "irrigation") {
+    if (precip > 2) {
+      reply = pickLang(
+        `Do NOT irrigate tonight — ${precip} mm rain already wet the soil. Keep field drainage clear around ${crop} beds.`,
+        `आज सिंचाई बिल्कुल न करें — ${precip} मिमी बारिश से नमी पर्याप्त है। ${cropHi} की क्यारियों से पानी निकासी साफ रखें।`,
+        `आज पानी मत दीं — ${precip} मिमी बरखा से खेत पहिले से गीला बा। ${cropHi} के खेत से फालतू पानी निकाले के नाली साफ राखीं।`,
+        `आइ पटवन नहि करू — ${precip} मिमी वर्षा सं खेत मे नमी अछि। ${cropHi} खेत सं जल निकासी साफ राखू।`
+      );
+    } else if (isHowMuch) {
+      reply = pickLang(
+        `Give only 1 to 1.5 inches light furrow moisture — just darken the ridge soil, never flood. Finish before 7:00 PM.`,
+        `सिर्फ 1 से 1.5 इंच बहुत हल्की सिंचाई करें — मेड़ की ऊपरी मिट्टी गीली हो, पानी न भरें। शाम 7 बजे से पहले पूरा करें।`,
+        `खाली 1 से 1.5 इंच बहुते हल्का पानी दीं — मेड़ के ऊपरी माटी खाली भींगे, खेत भर के मत छोड़ीं। साँझ 7 बजे से पहिले पूरा करीं।`,
+        `मात्र 1 सं 1.5 इंच हल्का पटवन करू — मात्र ऊपरी माटि भीजय, बेसी पानि नहि जमा करू। सांझ 7 बजे सं पहिने पूरा करू।`
+      );
+    } else if (risk === "CRITICAL_FROST") {
+      reply = pickLang(
+        `Yes! Apply light irrigation during ${windowStr} (${tMin}°C expected around ${impact}). Moist soil keeps ${crop} (${stage}) warmer overnight.`,
+        `हाँ, ${windowStr} के बीच हल्की सिंचाई ज़रूर करें (रात ${impact} पर ${tMin}°C पाले का खतरा है)। नम मिट्टी ${cropHi} को ठंड से बचाती है।`,
+        `हाँ, ${windowStr} के बीच हल्का सिंचाई जरूर करीं (रात ${impact} पर ${tMin}°C पाला के डर बा)। नम माटी ${cropHi} के गरम राखेला।`,
+        `हँ, ${windowStr} के बीच हल्का पटवन अवश्य करू (राति ${impact} पर ${tMin}°C पालाक खतरा अछि)। भीजल माटि ${cropHi} केँ ठंढ सं बचाबैत अछि।`
+      );
+    } else {
+      reply = pickLang(
+        risk === "BLIGHT_WATCH"
+          ? `Hold irrigation tonight — humidity is ${rh}% and extra moisture increases blight.`
+          : `No emergency frost irrigation needed tonight for ${crop} (${tMin}°C).`,
+        risk === "BLIGHT_WATCH"
+          ? `आज रात सिंचाई रोकें — नमी पहले से ${rh}% है और अतिरिक्त पानी से झुलसा बढ़ सकता है।`
+          : `आज रात ${cropHi} के लिए पाला बचाव सिंचाई की जरूरत नहीं है (${tMin}°C)।`,
+        risk === "BLIGHT_WATCH"
+          ? `आज साँझ के पानी रोक दीं — हवा में नमी ${rh}% बा आ बेसी पानी से झुलसा रोग बढ़ सकेला।`
+          : `आज रात ${cropHi} खातिर पाला बचाव सिंचाई के जरूरत नइखे (${tMin}°C)।`,
+        risk === "BLIGHT_WATCH"
+          ? `आइ राति पटवन रोकू — नमी ${rh}% अछि आ बेसी पानि सं झुलसा बढ़ि सकैत अछि।`
+          : `आइ राति ${cropHi} लेल पालाक कोनो विशेष पटवन नहि चाही (${tMin}°C)।`
+      );
+    }
+    followUps = [
+      {
+        id: "fu-howmuch",
+        label: pickLang("How much water?", "कितना पानी दें?", "कितना पानी दीं?", "कतेक पानि दी?"),
+        query: pickLang("How much water should I apply?", "कितना पानी देना है?", "कितना पानी देवे के बा?", "कतेक पानि देबाक अछि?"),
+      },
+      {
+        id: "fu-morning",
+        label: pickLang("Next morning step?", "कल सुबह क्या करें?", "काल्ह बिहाने का करीं?", "काल्हि भोर की करू?"),
+        query: pickLang("What should I do tomorrow morning?", "कल सुबह क्या करें?", "काल्ह बिहाने का करे के बा?", "काल्हि भोर की करबाक अछि?"),
+      },
+    ];
+  } else if (topic === "fog_blight") {
+    reply = pickLang(
+      `${fogHrs}h dense fog & ${rh}% RH increases Late Blight risk on ${crop} (${stage}). Skip urea & watering today; inspect leaves at sunrise.`,
+      `${fogHrs} घंटे घने कोहरे और ${rh}% नमी से ${cropHi} (${stage}) में झुलसा का खतरा है। आज यूरिया व सिंचाई टालें और सुबह पत्तियां जांचें।`,
+      `${fogHrs} घंटा घना कोहरा आ ${rh}% नमी से ${cropHi} में झुलसा रोग के खतरा बा। आज यूरिया आ पानी टाल के बिहाने पत्ता देखीं।`,
+      `${fogHrs} घंटा कुहेस आ ${rh}% नमी सं ${cropHi} मे झुलसा रोगक खतरा अछि। आइ यूरिया आ पटवन छोड़ू आ भोर मे पात देखू।`
+    );
+    followUps = [
+      {
+        id: "fu-spray",
+        label: pickLang("Spray fungicide?", "दवा कब छिड़कें?", "दवाई कब छींटीं?", "दवा कहिया छीटब?"),
+        query: pickLang("When should I spray fungicide for blight?", "झुलसा के लिए दवा का छिड़काव कब करें?", "झुलसा के दवाई कब छींटीं?", "झुलसाक दवा कहिया छीटब?"),
+      },
+      {
+        id: "fu-morning",
+        label: pickLang("Spot early blight?", "झुलसा कैसे पहचानें?", "झुलसा कइसे चीन्हीं?", "झुलसा कोना चीन्ही?"),
+        query: pickLang("How do I spot blight at dawn?", "सुबह झुलसा रोग कैसे पहचानें?", "बिहाने झुलसा कइसे चीन्हीं?", "भोर मे झुलसा कोना चीन्ही?"),
+      },
+    ];
+  } else if (topic === "frost") {
+    reply = pickLang(
+      `Clear sky & calm wind (${wind} km/h) may drop ${crop} temps to ${tMin}°C around ${impact}. Use light irrigation (${windowStr}) and cover seedlings with dry straw.`,
+      `साफ आसमान और कम हवा (${wind} km/h) से ${impact} पर तापमान ${tMin}°C तक गिर सकता है। शाम (${windowStr}) हल्की सिंचाई करें और पौध को पुआल से ढकें।`,
+      `आसमान साफ आ हवा कम (${wind} km/h) रहे से ${impact} पर पारा ${tMin}°C ले गिर सकेला। साँझ (${windowStr}) हल्का पानी दीं आ छोटा पौधा पुआल से ढकीं।`,
+      `आकाश साफ आ हवा कम (${wind} km/h) रहला सं ${impact} पर तापमान ${tMin}°C धरि खसि सकैत अछि। सांझ (${windowStr}) हल्का पटवन करू आ पौध पर पुआल राखू।`
+    );
+    followUps = [
+      {
+        id: "fu-howmuch-frost",
+        label: pickLang("How much water?", "कितना पानी दें?", "कितना पानी दीं?", "कतेक पानि दी?"),
+        query: pickLang("How much water for frost protection?", "पाले से बचाव के लिए कितना पानी दें?", "पाला से बचावे खातिर कितना पानी दीं?", "पाला सं बचेबाक लेल कतेक पानि दी?"),
+      },
+      {
+        id: "fu-morning-frost",
+        label: pickLang("Check frost at dawn?", "सुबह पाला कैसे जांचें?", "बिहाने पाला कइसे जांचीं?", "भोर मे पाला कोना जांचब?"),
+        query: pickLang("What to check tomorrow morning?", "कल सुबह पाला कैसे जांचें?", "काल्ह बिहाने पाला कइसे जांचीं?", "काल्हि भोर पाला कोना जांचब?"),
+      },
+    ];
+  } else if (topic === "morning_check") {
+    reply = pickLang(
+      `Between 7 AM – 9 AM tomorrow, check ${crop} leaf tips for frost curl or dark blight spots, then submit Morning Check in the app.`,
+      `कल सुबह 7–9 बजे ${cropHi} की पत्तियों के सिरों पर पाले की सिकुड़न या काले धब्बे देखें, फिर ऐप में Morning Check दर्ज करें।`,
+      `काल्ह बिहाने 7 से 9 बजे ${cropHi} के पत्ता पर पाला के सिकुड़न भा काला धब्बा देखीं आ ऐप में सुबह के जांच जरूर भरीं।`,
+      `काल्हि भोर 7 सं 9 बजे ${cropHi} खेतक पात पर पाला वा करिया दाग देखू आ ऐप मे भोरुक जांच अवश्य भरू।`
+    );
+    followUps = [
+      {
+        id: "fu-leaf-scan",
+        label: pickLang("If spots seen?", "धब्बे दिखें तो?", "दाग लउके त?", "दाग देखाय तँ?"),
+        query: pickLang("What if I see dark spots on leaves?", "अगर पत्तियों पर काले धब्बे दिखें तो क्या करें?", "अगर पत्ता पर काला दाग लउके त का करीं?", "जँ पात पर करिया दाग देखाय तँ की करू?"),
+      },
+      {
+        id: "fu-urea-am",
+        label: pickLang("Urea tomorrow?", "क्या कल यूरिया डालें?", "काल्ह यूरिया छींटीं?", "काल्हि यूरिया छीटब?"),
+        query: pickLang("Can I spray urea tomorrow morning?", "क्या कल सुबह यूरिया डाल सकते हैं?", "का काल्ह बिहाने यूरिया छींट सकीला?", "की काल्हि भोर यूरिया छीटि सकैत छी?"),
+      },
+    ];
+  } else {
+    reply = pickLang(
+      `For ${crop} (${stage}) in ${plot.village || "your village"}, tonight's outlook is ${risk.replace("_", " ")} (${tMin}°C min, ${rh}% RH). Window: ${windowStr}. Ask about irrigation, urea, fog, or morning check.`,
+      `${plot.village || "आपके गाँव"} में ${cropHi} (${stage}) के लिए आज रात न्यूनतम ${tMin}°C व नमी ${rh}% है। सही समय: ${windowStr}। सिंचाई, यूरिया या कोहरे पर सवाल पूछें।`,
+      `${plot.village || "रउआ गाँव"} में ${cropHi} (${stage}) खातिर आज रात ${tMin}°C ठंड आ ${rh}% नमी बा। सही समय: ${windowStr}। पानी, यूरिया भा कोहरा पर पूछीं।`,
+      `${plot.village || "अहाँक गाम"} मे ${cropHi} (${stage}) लेल आइ राति ${tMin}°C आ नमी ${rh}% अछि। सही समय: ${windowStr}। पटवन, यूरिया वा कुहेस पर पूछू।`
+    );
+    followUps = [
+      {
+        id: "fu-gen-irr",
+        label: pickLang("Irrigation?", "सिंचाई सलाह", "पानी सलाह", "पटवन सलाह"),
+        query: pickLang("Should I irrigate tonight?", "क्या आज रात सिंचाई करें?", "का आज रात पानी दीं?", "की आइ राति पटवन करू?"),
+      },
+      {
+        id: "fu-gen-urea",
+        label: pickLang("Urea / Spray?", "यूरिया / छिड़काव", "यूरिया / दवाई", "यूरिया / दवा"),
+        query: pickLang("Should I spray urea today?", "क्या आज यूरिया छिड़कें?", "का आज यूरिया छींटीं?", "की आइ यूरिया छीटब?"),
+      },
+    ];
+  }
+
+  return { reply, followUps, topic, source: "local" };
+}
+
+export async function askFasalSalahChat({
+  plot = {},
+  evaluation = {},
+  messages = [],
+  language = "hindi",
+}) {
+  const remote = await tryFetchBackend("/api/chat", {
+    method: "POST",
+    body: JSON.stringify({
+      plot,
+      evaluation,
+      messages: messages.map((m) => ({ role: m.role, text: m.text })),
+      language,
+    }),
+  });
+
+  if (remote?.reply) {
+    return {
+      reply: remote.reply,
+      followUps: Array.isArray(remote.followUps) ? remote.followUps : [],
+      topic: remote.topic || "general",
+      source: "backend",
+    };
+  }
+
+  // Slight natural delay in local demo mode for realistic typing indicator
+  await new Promise((r) => setTimeout(r, 340));
+  return buildLocalMultiTurnReply({ plot, evaluation, messages, language });
+}
+
+/**
+ * Uploads recorded regional voice audio (Bhojpuri / Maithili / Hindi) to backend ASR + LLM
+ * when VITE_API_BASE_URL is configured (e.g., Sarvam AI / Bhashini / Amazon Transcribe + Bedrock).
+ */
+export async function askFasalSalahAudioUpload({
+  audioBlob,
+  plot = {},
+  evaluation = {},
+  messages = [],
+  language = "hindi",
+}) {
+  const base = API_BASE_URL || (import.meta.env.DEV ? "" : null);
+  if (base === null || !audioBlob) {
+    return { unsupportedLocal: true };
+  }
+  try {
+    const form = new FormData();
+    form.append("audio", audioBlob, "voice-query.webm");
+    form.append("language", language);
+    form.append("plot", JSON.stringify(plot));
+    form.append("evaluation", JSON.stringify(evaluation));
+    form.append(
+      "messages",
+      JSON.stringify(messages.map((m) => ({ role: m.role, text: m.text })))
+    );
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    const res = await fetch(`${base}/api/chat-audio`, {
+      method: "POST",
+      body: form,
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return { unsupportedLocal: true };
+    return await res.json();
+  } catch {
+    return { unsupportedLocal: true };
+  }
+}
+

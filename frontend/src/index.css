@@ -2,13 +2,55 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --fk-primary: #0f5e2e;
+  --fk-secondary: #2e8b57;
+  --fk-bg: #dff2db;
+  --fk-accent: #fec84b;
+  --fk-risk: #e8503e;
+  --fk-surface: #fff7eb;
+  --fk-ink: #0f2e1a;
+}
+
 @layer base {
   html,
   body {
     font-family: "Inter", "Noto Sans Devanagari", system-ui, sans-serif;
-    overscroll-behavior-y: contain;
+    color: var(--fk-ink);
+    background-color: #f8fbf9;
+    min-height: 100%;
+    overflow-x: clip;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     -webkit-tap-highlight-color: transparent;
   }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: "Poppins", "Noto Sans Devanagari", system-ui, sans-serif;
+  }
+
+  @media (max-width: 767px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.touch-scroll {
+  -webkit-overflow-scrolling: touch;
 }
 
 .pb-safe {
@@ -19,7 +61,7 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
-/* Custom Leaflet dark-mode polish and pulsing frost marker */
+/* Custom Leaflet polish and pulsing frost marker */
 .leaflet-container {
   background: #0f172a;
   font-family: "Inter", "Noto Sans Devanagari", sans-serif;
@@ -57,5 +99,5 @@
 
 /* Custom range slider styling */
 input[type="range"] {
-  accent-color: #10b981;
+  accent-color: #2e8b57;
 }
