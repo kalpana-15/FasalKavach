@@ -43,7 +43,11 @@ export default function PhoneLoginScreen({
       return;
     }
 
-    setOtpHint(otpRes.dev_otp_hint || "");
+    if (!otpRes.sent) {
+      setNotFoundMsg(otpRes.error || "Could not send OTP SMS. Please retry.");
+      return;
+    }
+
     setOtpStep(true);
   };
 
@@ -51,7 +55,7 @@ export default function PhoneLoginScreen({
     e.preventDefault();
     const ten = normalizePhone10(phone);
     if (otpCode.trim().length < 4) {
-      setNotFoundMsg("Please enter the 6-digit OTP.");
+      setNotFoundMsg("Please enter the 6-digit OTP sent to your phone.");
       return;
     }
     setBusy(true);
@@ -60,12 +64,7 @@ export default function PhoneLoginScreen({
     setBusy(false);
 
     if (!authRes) {
-      const matches = plots.filter((p) => normalizePhone10(p.phone_number) === ten);
-      if (matches.length > 0 && otpCode.trim() === "123456") {
-        onLoginSuccess(ten);
-        return;
-      }
-      setNotFoundMsg("Invalid or expired OTP. Please check and try again.");
+      setNotFoundMsg("Invalid or expired OTP. Please check your SMS and try again.");
       return;
     }
 
@@ -192,12 +191,7 @@ export default function PhoneLoginScreen({
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-4">
               <div className="rounded-xl bg-[#DFF2DB]/60 border border-[#2E8B57]/30 px-3.5 py-2.5 text-xs font-semibold text-[#0F5E2E]">
-                OTP sent to <strong>+91 {phone}</strong>
-                {otpHint && (
-                  <span className="block mt-0.5 text-[11px] text-[#475569]">
-                    Demo/Test OTP: <strong className="text-[#0F2E1A]">{otpHint}</strong>
-                  </span>
-                )}
+                6-digit OTP sent via SMS to <strong>+91 {phone}</strong>
               </div>
 
               <div>

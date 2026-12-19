@@ -10,6 +10,36 @@ import { LeafTriageEmptyIllustration } from "./ui/PastoralChrome";
 
 const WAVE_BARS = [32, 62, 86, 44, 92, 58, 76, 40, 82, 50, 70, 42];
 
+function compressLeafImageFile(file, maxDim = 1024, quality = 0.82) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawDataUrl = String(reader.result || "");
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL("image/jpeg", quality);
+          resolve({ preview: compressed, mime: "image/jpeg", base64: compressed });
+        } catch {
+          resolve({ preview: rawDataUrl, mime: file.type || "image/jpeg", base64: rawDataUrl });
+        }
+      };
+      img.onerror = () =>
+        resolve({ preview: rawDataUrl, mime: file.type || "image/jpeg", base64: rawDataUrl });
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 const DEMO_SAMPLES = [
   {
     id: "blight",
@@ -35,6 +65,7 @@ export default function LeafTriageModal({
   isOpen,
   onClose,
   defaultCrop = "Potato",
+  defaultDialect = "hindi",
   farmerPov = false,
   onTriageComplete,
 }) {
@@ -67,20 +98,17 @@ export default function LeafTriageModal({
 
   if (!isOpen) return null;
 
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setPreviewUrl(reader.result);
-      setFileMeta({
-        name: file.name,
-        type: file.type || "image/jpeg",
-        base64: reader.result,
-      });
-      setVerdict(null);
-    };
-    reader.readAsDataURL(file);
+    const processed = await compressLeafImageFile(file);
+    setPreviewUrl(processed.preview);
+    setFileMeta({
+      name: file.name,
+      type: processed.mime,
+      base64: processed.base64,
+    });
+    setVerdict(null);
   };
 
   const runTriage = async (demoHint = "", overrideCrop = cropType) => {
@@ -92,6 +120,7 @@ export default function LeafTriageModal({
       filename: fileMeta.name || demoHint,
       cropType: overrideCrop,
       demoHint,
+      dialect: defaultDialect,
     });
     setVerdict(res);
     onTriageComplete?.({
@@ -109,8 +138,8 @@ export default function LeafTriageModal({
       id: "leaf-verdict",
       audioUrl: verdict.audio?.audio_url || "",
       mockAudio: Boolean(verdict.audio?.mock_audio ?? true),
-      text: verdict.verdict_lines_hi.join(" "),
-      dialect: "hindi",
+      text: (verdict.verdict_lines_hi || []).join(" "),
+      dialect: defaultDialect,
     });
   };
 
@@ -390,6 +419,13 @@ export default function LeafTriageModal({
                 <p className="text-xs text-[#D97706] font-medium">{audioState.message}</p>
               )}
 
+              {Array.isArray(verdict.observed_symptoms) && verdict.observed_symptoms.length > 0 && (
+                <div className={`rounded-xl px-3 py-2 text-xs ${isLight ? "bg-white/80 text-slate-700" : "bg-slate-900/70 text-slate-300"}`}>
+                  <span className="font-bold">Observed: </span>
+                  {verdict.observed_symptoms.join(" · ")}
+                </div>
+              )}
+
               <ul className="space-y-2 text-sm font-devanagari">
                 {verdict.verdict_lines_hi.map((line, i) => (
                   <li
@@ -408,11 +444,9 @@ export default function LeafTriageModal({
                 ))}
               </ul>
 
-              {!farmerPov && (
-                <div className="text-[10px] text-slate-400">
-                  Model: {verdict.model_used} · Polly Kajal SSML ready
-                </div>
-              )}
+              <div className={`text-[10px] ${isLight ? "text-slate-600" : "text-slate-400"}`}>
+                Engine: {verdict.model_used || "vision"} {verdict.is_fallback ? "(fallback)" : "· Live AI"}
+              </div>
             </div>
           )}
         </div>

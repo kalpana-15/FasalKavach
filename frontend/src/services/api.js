@@ -78,12 +78,12 @@ function calculateDewPoint(tempC, rhPct) {
   return Number(((b * alpha) / (a - alpha)).toFixed(2));
 }
 
-async function tryFetchBackend(path, options = {}) {
+async function tryFetchBackend(path, options = {}, timeoutMs = 12000) {
   const base = API_BASE_URL || (import.meta.env.DEV ? "" : null);
   if (base === null) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const token = getAuthToken();
     const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
     const res = await fetch(`${base}${path}`, {
@@ -106,17 +106,33 @@ async function tryFetchBackend(path, options = {}) {
 export async function requestOtp(phoneNumber) {
   const cleanDigits = String(phoneNumber || "").replace(/\D/g, "");
   const e164 = cleanDigits.length === 10 ? `+91${cleanDigits}` : `+${cleanDigits}`;
+  const isBrowserOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+  if (!API_BASE_URL && !import.meta.env.DEV) {
+    return {
+      sent: true,
+      phone_number: e164,
+      delivery_channel: "offline_demo",
+      source: "offline",
+    };
+  }
   const remote = await tryFetchBackend("/api/auth/request-otp", {
     method: "POST",
     body: JSON.stringify({ phone_number: e164 }),
   });
   if (remote?.sent) return { ...remote, source: "backend" };
+  if (isBrowserOffline || !API_BASE_URL) {
+    return {
+      sent: true,
+      phone_number: e164,
+      delivery_channel: "offline_demo",
+      source: "offline",
+    };
+  }
   return {
-    sent: true,
+    sent: false,
     phone_number: e164,
-    dev_otp_hint: "123456",
-    delivery_channel: "offline_demo",
-    source: "offline",
+    error: "Could not send OTP SMS right now. Please check connection and retry.",
+    source: "error",
   };
 }
 
@@ -567,15 +583,19 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
 }
 
 export async function runRiskEvaluation({ plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets }) {
-  const remote = await tryFetchBackend("/api/evaluate", {
-    method: "POST",
-    body: JSON.stringify({
-      plot,
-      plot_id: plot.plot_id,
-      delta_local: deltaLocal,
-      simulator_override: simulatorOverride,
-    }),
-  });
+  const remote = await tryFetchBackend(
+    "/api/evaluate",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        plot,
+        plot_id: plot.plot_id,
+        delta_local: deltaLocal,
+        simulator_override: simulatorOverride,
+      }),
+    },
+    22000
+  );
   if (remote?.evaluation) return remote;
   return evaluateLocalSimulation(plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets);
 }
@@ -745,18 +765,43 @@ export async function submitGroundTruthFeedback({
   return { feedback, cluster_offset: updatedCluster };
 }
 
-export async function analyzeLeafPhoto({ imageBase64, mediaType, filename, cropType, demoHint }) {
-  const remote = await tryFetchBackend("/api/leaf-triage", {
-    method: "POST",
-    body: JSON.stringify({
-      image_base64: imageBase64,
-      media_type: mediaType,
-      filename,
-      crop_type: cropType,
-      demo_hint: demoHint,
-    }),
-  });
+export async function analyzeLeafPhoto({ imageBase64, mediaType, filename, cropType, demoHint, dialect = "hindi" }) {
+  const remote = await tryFetchBackend(
+    "/api/leaf-triage",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        image_base64: imageBase64,
+        media_type: mediaType,
+        filename,
+        crop_type: cropType,
+        demo_hint: demoHint,
+        dialect,
+      }),
+    },
+    25000
+  );
   if (remote?.diagnosis) return remote;
+
+  if (imageBase64 && !demoHint && API_BASE_URL) {
+    return {
+      crop_type: cropType,
+      model_used: "offline_fallback",
+      is_fallback: true,
+      diagnosis: "UNRECOGNIZED",
+      diagnosis_label_hi: "लाइव जांच से संपर्क नहीं हो सका",
+      diagnosis_label_en: "Could Not Reach Live Vision Server",
+      confidence_pct: 0,
+      severity: "LOW",
+      observed_symptoms: ["Network timeout or unauthenticated session prevented Gemini Vision analysis."],
+      verdict_lines_hi: [
+        "इस फोटो की लाइव AI जांच पूरी नहीं हो सकी, इसलिए कोई अनुमानित परिणाम नहीं दिखाया गया।",
+        "कृपया इंटरनेट जांचें या लॉगिन करके साफ रोशनी में ली गई पत्ती की फोटो दोबारा भेजें।",
+        "आपात स्थिति में नजदीकी कृषि सलाहकार या सरपंच से संपर्क करें।",
+      ],
+      audio: { audio_url: "", mock_audio: true },
+    };
+  }
 
   const combined = `${filename || ""} ${demoHint || ""}`.toLowerCase();
   let category = "LATE_BLIGHT";
@@ -1214,6 +1259,7 @@ export async function askFasalSalahChat({
       reply: remote.reply,
       followUps: Array.isArray(remote.followUps) ? remote.followUps : [],
       topic: remote.topic || "general",
+      audio: remote.audio || null,
       source: "backend",
     };
   }
@@ -1239,21 +1285,34 @@ export async function askFasalSalahAudioUpload({
     return { unsupportedLocal: true };
   }
   try {
-    const form = new FormData();
-    form.append("audio", audioBlob, "voice-query.webm");
-    form.append("language", language);
-    form.append("plot", JSON.stringify(plot));
-    form.append("evaluation", JSON.stringify(evaluation));
-    form.append(
-      "messages",
-      JSON.stringify(messages.map((m) => ({ role: m.role, text: m.text })))
-    );
+    const bType = String(audioBlob.type || "audio/webm").split(";")[0].trim() || "audio/webm";
+    const ext = bType.includes("mp4") ? "mp4" : bType.includes("ogg") ? "ogg" : "webm";
+    const audioBase64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = reject;
+      reader.readAsDataURL(audioBlob);
+    });
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), 25000);
+    const token = getAuthToken();
+    const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
     const res = await fetch(`${base}/api/chat-audio`, {
       method: "POST",
-      body: form,
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders,
+      },
+      body: JSON.stringify({
+        audio_base64: audioBase64,
+        media_type: bType,
+        filename: `voice-query.${ext}`,
+        language,
+        plot,
+        evaluation,
+        messages: messages.map((m) => ({ role: m.role, text: m.text })),
+      }),
       signal: controller.signal,
     });
     clearTimeout(timer);

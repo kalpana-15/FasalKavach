@@ -20,7 +20,7 @@ import PlotTelemetryCard from "../PlotTelemetryCard";
 import OnboardingForm from "../OnboardingForm";
 import WeatherSimulator from "../WeatherSimulator";
 import CalibrationLog from "../CalibrationLog";
-import { buildLocalDualAdvisory } from "../../services/api";
+import { buildLocalDualAdvisory, getAuthToken } from "../../services/api";
 import { getVerifyExternalUrl, normalizePhone10 } from "../../utils/routing";
 
 const SIDEBAR_ITEMS = [
@@ -108,6 +108,22 @@ export default function AdminConsole({
   return (
     <div className="min-h-[calc(100vh-110px)] bg-slate-950 text-slate-100">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+        {!getAuthToken() && (
+          <div className="rounded-2xl bg-amber-950/60 border border-amber-500/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                <strong>Not signed in on this device:</strong> Weather Simulator will run in local preview and will not send real TextBee SMS until you sign in.
+              </span>
+            </div>
+            <a
+              href="/login"
+              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold transition shrink-0"
+            >
+              Sign in at /login
+            </a>
+          </div>
+        )}
         {/* Compact Top KPI Bar (2-col mobile, 3-col desktop) */}
         <section className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-3.5">
           <div className="col-span-2 lg:col-span-1 rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3.5 flex items-center justify-between">

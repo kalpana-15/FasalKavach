@@ -547,6 +547,7 @@ export default function App() {
           isOpen={leafModalOpen}
           onClose={() => setLeafModalOpen(false)}
           defaultCrop={selectedPlot?.crop_type || "Potato"}
+          defaultDialect={selectedPlot?.dialect || "hindi"}
           farmerPov={screen !== "admin"}
           onTriageComplete={(item) => setTriageHistory((prev) => [item, ...prev])}
         />

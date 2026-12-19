@@ -18,11 +18,15 @@ import re
 from urllib.parse import quote
 
 from ai_providers import (
+    detect_audio_content_type,
     generate_gemini_json,
     send_telegram_audio,
     send_telegram_text,
     send_textbee_sms,
     send_twilio_sms,
+    synthesize_bhashini_tts,
+    synthesize_edge_tts_mp3,
+    synthesize_gemini_tts,
     synthesize_gtts_mp3,
 )
 
@@ -33,6 +37,7 @@ AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 S3_VOICE_BUCKET = os.getenv("S3_VOICE_BUCKET", "fasalkavach-voice-advisories")
 BEDROCK_MODEL_ID = os.getenv("BEDROCK_MODEL_ID", "apac.amazon.nova-lite-v1:0")
 PUBLIC_AUDIO_BASE_URL = os.getenv("PUBLIC_AUDIO_BASE_URL", "https://fasalkavach.in").rstrip("/")
+SEND_SAFE_DAILY_SMS = os.getenv("SEND_SAFE_DAILY_SMS", "false").lower() == "true"
 
 # In-memory composite cache for warm Lambda containers & local runs
 _ADVISORY_CACHE: dict[str, dict] = {}
@@ -83,7 +88,7 @@ def clear_advisory_cache() -> None:
 def _cache_s3_key(cache_key: str) -> str:
     digest = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:16]
     safe_date = cache_key.rsplit("#", 1)[-1]
-    return f"advisories/cache/{safe_date}/{digest}.mp3"
+    return f"advisories/cache-v2/{safe_date}/{digest}.mp3"
 
 
 def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
@@ -139,6 +144,13 @@ def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
                 f"पड़े के खतरा बा। {action_bho}"
                 + (" बिहाने कोहरा रहे त यूरिया मत छींटीं।" if blight_co else "")
             )
+            polly_script = (
+                f"<speak>प्रणाम किसान भाई लोगन। आज रात {impact_hr} के आस पास {village} में {crop_hi} के खेत में "
+                f"पाला पड़े के खतरा बा। "
+                f'<break time="400ms"/>{action_bho}'
+                + (" बिहाने कोहरा रहे त यूरिया मत छींटीं।" if blight_co else "")
+                + "</speak>"
+            )
         elif dialect == "maithili":
             display_text = (
                 f"प्रणाम किसान बंधु सब! आइ राति {impact_hr} लगभग {village} ({district}) मे "
@@ -146,11 +158,23 @@ def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
                 f"गिरबाक संभावना अछि। {action_mai}"
                 + (" भोर मे कुहेस रहला पर यूरिया नहि छीटब।" if blight_co else "")
             )
+            polly_script = (
+                f"<speak>प्रणाम किसान बंधु सब। आइ राति {impact_hr} लगभग {village} मे {crop_hi} खेत मे "
+                f"पाला गिरबाक संभावना अछि। "
+                f'<break time="400ms"/>{action_mai}'
+                + (" भोर मे कुहेस रहला पर यूरिया नहि छीटब।" if blight_co else "")
+                + "</speak>"
+            )
         elif dialect == "english":
             display_text = (
                 f"Namaste farmers! Ground frost is likely around {impact_hr} tonight in {village} ({district}) "
                 f"for {crop} ({stage}) plots (Adj Min {t_min}°C, Dew Pt {dew_pt}°C, Wind {wind} km/h). "
                 f"{action_en}{morning_caution_en}"
+            )
+            polly_script = (
+                f"<speak>Namaste farmers. Ground frost is likely around {impact_hr} tonight in {village} "
+                f"for your {crop} field. "
+                f'<break time="400ms"/>{action_en}{morning_caution_en}</speak>'
             )
         else:
             display_text = (
@@ -158,12 +182,11 @@ def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
                 f"{crop_hi} ({stage}) के खेतों में पाला पड़ने की संभावना है (ओस बिंदु {dew_pt}°C, हवा {wind} km/h)। "
                 f"{action_hi}{morning_caution_hi}"
             )
-
-        polly_script = (
-            f"<speak>नमस्ते किसान भाइयों। आज रात {impact_hr} के आस पास {village} में {crop_hi} के खेतों में "
-            f"पाला पड़ने की संभावना है, क्योंकि आसमान साफ है और हवा कम है। "
-            f'<break time="400ms"/>{action_polly}{morning_caution_hi}</speak>'
-        )
+            polly_script = (
+                f"<speak>नमस्ते किसान भाइयों। आज रात {impact_hr} के आस पास {village} में {crop_hi} के खेतों में "
+                f"पाला पड़ने की संभावना है, क्योंकि आसमान साफ है और हवा कम है। "
+                f'<break time="400ms"/>{action_polly}{morning_caution_hi}</speak>'
+            )
 
     elif risk == "BLIGHT_WATCH":
         if dialect == "bhojpuri":
@@ -172,11 +195,21 @@ def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
                 f"{crop_hi} के फसल में झुलसा रोग (लेट ब्लाइट) लाग सकेला। "
                 f"आज यूरिया के छिड़काव मत करीं आ बिहाने पत्ता के जांच जरूर करीं।"
             )
+            polly_script = (
+                f"<speak>प्रणाम किसान भाई लोगन। पिछला {fog_hrs} घंटा से {village} में घना कोहरा आ नमी नब्बे प्रतिशत से ऊपर बा। "
+                f"{crop_hi} के फसल में झुलसा रोग लाग सकेला। "
+                f'<break time="400ms"/>आज यूरिया के छिड़काव मत करीं आ बिहाने पत्ता के जांच जरूर करीं।</speak>'
+            )
         elif dialect == "maithili":
             display_text = (
                 f"प्रणाम किसान बंधु सब! पिछला {fog_hrs} घंटा सं {village} मे घना कुहेस आ नमी 90% सं बेसी अछि। "
                 f"{crop_hi} खेत मे झुलसा रोग लागि सकैत अछि। "
                 f"आइ यूरिया नहि छीटब आ भोर मे पात के जांच अवश्य करब।"
+            )
+            polly_script = (
+                f"<speak>प्रणाम किसान बंधु सब। पिछला {fog_hrs} घंटा सं {village} मे घना कुहेस आ नमी नब्बे प्रतिशत सं बेसी अछि। "
+                f"{crop_hi} खेत मे झुलसा रोग लागि सकैत अछि। "
+                f'<break time="400ms"/>आइ यूरिया नहि छीटब आ भोर मे पात के जांच अवश्य करब।</speak>'
             )
         elif dialect == "english":
             display_text = (
@@ -184,26 +217,59 @@ def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
                 f"{village} ({district}), raising Late Blight risk on {crop} ({stage}). "
                 f"Avoid nitrogen/urea spraying today and inspect leaves tomorrow morning."
             )
+            polly_script = (
+                f"<speak>Namaste farmers. {fog_hrs} consecutive hours of dense fog and high humidity are detected in "
+                f"{village}, raising Late Blight risk on {crop}. "
+                f'<break time="400ms"/>Avoid urea spraying today and inspect leaves tomorrow morning.</speak>'
+            )
         else:
             display_text = (
                 f"नमस्ते किसान भाइयों। पिछले {fog_hrs} घंटों से {village} में हवा में नमी 90% से ज़्यादा है "
                 f"और घना कोहरा है। {crop_hi} ({stage}) की फसल में झुलसा रोग (Late Blight) लग सकता है। "
                 f"आज यूरिया का छिड़काव न करें और सुबह पत्तियों की जांच करें।"
             )
-        polly_script = (
-            f"<speak>नमस्ते किसान भाइयों। पिछले {fog_hrs} घंटों से हवा में नमी नब्बे प्रतिशत से ज़्यादा है "
-            f"और घना कोहरा है। {village} में {crop_hi} की फसल में झुलसा रोग लग सकता है। "
-            f'<break time="400ms"/>आज यूरिया का छिड़काव न करें और सुबह फसल की जांच ज़रूर करें।</speak>'
-        )
+            polly_script = (
+                f"<speak>नमस्ते किसान भाइयों। पिछले {fog_hrs} घंटों से हवा में नमी नब्बे प्रतिशत से ज़्यादा है "
+                f"और घना कोहरा है। {village} में {crop_hi} की फसल में झुलसा रोग लग सकता है। "
+                f'<break time="400ms"/>आज यूरिया का छिड़काव न करें और सुबह फसल की जांच ज़रूर करें।</speak>'
+            )
     else:
-        display_text = (
-            f"नमस्ते किसान भाइयों। आज रात {village} में {crop_hi} के खेतों में पाला या झुलसा रोग "
-            f"का कोई खतरा नहीं है। मौसम सामान्य रहेगा।"
-        )
-        polly_script = (
-            f"<speak>नमस्ते किसान भाइयों। आज रात {crop_hi} के खेतों में पाला या झुलसा रोग का कोई खतरा नहीं है। "
-            f'<break time="400ms"/>मौसम सामान्य रहेगा।</speak>'
-        )
+        if dialect == "bhojpuri":
+            display_text = (
+                f"प्रणाम किसान भाई लोगन! आज रात {village} में {crop_hi} के खेत में पाला भा झुलसा रोग "
+                f"के कवनो खतरा नइखे। मौसम साफ आ सुरक्षित बा।"
+            )
+            polly_script = (
+                f"<speak>प्रणाम किसान भाई लोगन। आज रात {village} में {crop_hi} के खेत में पाला भा झुलसा रोग के कवनो खतरा नइखे। "
+                f'<break time="400ms"/>मौसम सुरक्षित बा।</speak>'
+            )
+        elif dialect == "maithili":
+            display_text = (
+                f"प्रणाम किसान बंधु सब! आइ राति {village} मे {crop_hi} के खेत मे पाला वा झुलसा रोग "
+                f"के कोनो खतरा नहि अछि। मौसम सुरक्षित रहत।"
+            )
+            polly_script = (
+                f"<speak>प्रणाम किसान बंधु सब। आइ राति {village} मे {crop_hi} के खेत मे पाला वा झुलसा रोग के कोनो खतरा नहि अछि। "
+                f'<break time="400ms"/>मौसम सुरक्षित रहत।</speak>'
+            )
+        elif dialect == "english":
+            display_text = (
+                f"Namaste farmers! Tonight's weather in {village} ({district}) is safe for your {crop} ({stage}) crop. "
+                f"No frost or blight action is needed today."
+            )
+            polly_script = (
+                f"<speak>Namaste farmers. Tonight's weather in {village} is safe for your {crop} crop. "
+                f'<break time="400ms"/>No special intervention is needed today.</speak>'
+            )
+        else:
+            display_text = (
+                f"नमस्ते किसान भाइयों। आज रात {village} में {crop_hi} के खेतों में पाला या झुलसा रोग "
+                f"का कोई खतरा नहीं है। मौसम सामान्य रहेगा।"
+            )
+            polly_script = (
+                f"<speak>नमस्ते किसान भाइयों। आज रात {crop_hi} के खेतों में पाला या झुलसा रोग का कोई खतरा नहीं है। "
+                f'<break time="400ms"/>मौसम सामान्य रहेगा।</speak>'
+            )
 
     return {
         "display_text": display_text.strip(),
@@ -236,12 +302,12 @@ def _invoke_bedrock_dual_advisory(plot: dict, evaluation: dict) -> dict:
     system_prompt = (
         "You are FasalKavach, a helpful North Indian agricultural microclimate advisor. "
         "Return ONLY valid JSON with two keys: 'display_text' and 'polly_script'. "
-        "Use a warm village-wide greeting (e.g. 'नमस्ते किसान भाइयों') so the advisory fits all farmers in that cluster. "
-        "1) 'display_text': 3 short, empathetic sentences in the requested dialect "
+        "Use a warm village-wide greeting appropriate for the requested dialect. "
+        "1) 'display_text': 3 short, empathetic sentences STRICTLY in the requested dialect "
         "(hindi, bhojpuri, maithili, or english) tailored to crop and stage. "
-        "2) 'polly_script': Valid SSML wrapped in <speak>...</speak> written in normalized "
-        "phonetic Devanagari optimized for Hindi neural TTS, "
-        "inserting <break time=\"400ms\"/> right before the concrete farmer action step. "
+        "2) 'polly_script': Valid SSML wrapped in <speak>...</speak> written in the SAME requested dialect "
+        "(authentic Bhojpuri Devanagari for bhojpuri, authentic Maithili Devanagari for maithili, Hindi Devanagari for hindi, "
+        "or clear English for english), inserting <break time=\"400ms\"/> right before the concrete farmer action step. "
         "If rain_guardrail is True, advise drainage and warn AGAINST irrigation."
     )
 
@@ -294,12 +360,19 @@ def _invoke_bedrock_dual_advisory(plot: dict, evaluation: dict) -> dict:
     return fallback
 
 
-def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
+def _synthesize_and_upload_audio(s3_key: str, polly_script: str, dialect: str = "hindi") -> dict:
     """
-    Synthesizes MP3 using Amazon Polly Kajal (hi-IN Neural) or falls back to gTTS
-    (when Polly is restricted on AWS Free Plan) and uploads real MP3 bytes to S3.
+    Synthesizes regional audio in free-first priority order:
+      1. Google Gemini TTS (`gemini-2.5-flash-preview-tts`, existing GEMINI_API_KEY — native Bhojpuri/Maithili/Hindi/English accents)
+      2. edge-tts (`hi-IN-SwaraNeural` / `en-IN-NeerjaNeural` — free keyless Indian neural voices)
+      3. Optional BHASHINI Indic-TTS (if configured)
+      4. Amazon Polly (if enabled/subscribed)
+      5. gTTS fallback (en-IN / hi-IN)
+    Uploads synthesized audio bytes directly to Amazon S3.
     """
     s3_url = f"https://{S3_VOICE_BUCKET}.s3.{AWS_REGION}.amazonaws.com/{s3_key}"
+    clean_dialect = (dialect or "hindi").lower()
+    lang_code = "en-IN" if clean_dialect == "english" else "hi-IN"
 
     if MOCK_AWS:
         return {
@@ -307,7 +380,8 @@ def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
             "s3_key": s3_key,
             "audio_url": s3_url,
             "voice_id": "Kajal",
-            "language_code": "hi-IN",
+            "language_code": lang_code,
+            "dialect": clean_dialect,
             "engine": "neural",
             "sample_rate": "22050",
             "mock_audio": True,
@@ -318,22 +392,53 @@ def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
     audio_bytes = None
     voice_id = "Kajal"
     engine = "neural"
+    plain_text = _strip_ssml(polly_script)
 
-    try:
-        polly = boto3.client("polly", region_name=AWS_REGION)
-        polly_resp = polly.synthesize_speech(
-            Engine="neural",
-            LanguageCode="hi-IN",
-            VoiceId="Kajal",
-            OutputFormat="mp3",
-            SampleRate="22050",
-            TextType="ssml",
-            Text=polly_script,
-        )
-        audio_bytes = polly_resp["AudioStream"].read()
-    except Exception:
-        audio_bytes = synthesize_gtts_mp3(_strip_ssml(polly_script), lang="hi")
-        voice_id = "gTTS-hi-IN"
+    # 1. Free-tier Gemini TTS (speaks Bhojpuri, Maithili, Hindi & Indian English naturally)
+    gemini_bytes, gemini_voice = synthesize_gemini_tts(plain_text, dialect=clean_dialect)
+    if gemini_bytes:
+        audio_bytes = gemini_bytes
+        voice_id = f"Gemini-{gemini_voice}"
+        engine = "gemini_tts"
+
+    # 2. Free keyless Edge Neural TTS fallback (hi-IN-SwaraNeural / en-IN-NeerjaNeural)
+    if not audio_bytes:
+        edge_bytes, edge_voice = synthesize_edge_tts_mp3(plain_text, dialect=clean_dialect)
+        if edge_bytes:
+            audio_bytes = edge_bytes
+            voice_id = edge_voice
+            engine = "edge_tts"
+
+    # 3. Optional BHASHINI Indic-TTS if credentials exist
+    if not audio_bytes:
+        bhashini_bytes, bhashini_lang = synthesize_bhashini_tts(plain_text, dialect=clean_dialect)
+        if bhashini_bytes:
+            audio_bytes = bhashini_bytes
+            voice_id = f"Bhashini-{bhashini_lang}"
+            engine = "bhashini"
+            lang_code = f"{bhashini_lang}-IN"
+
+    # 4. Amazon Polly fallback
+    if not audio_bytes:
+        try:
+            polly = boto3.client("polly", region_name=AWS_REGION)
+            polly_resp = polly.synthesize_speech(
+                Engine="neural",
+                LanguageCode=lang_code,
+                VoiceId="Kajal",
+                OutputFormat="mp3",
+                SampleRate="22050",
+                TextType="ssml",
+                Text=polly_script,
+            )
+            audio_bytes = polly_resp["AudioStream"].read()
+        except Exception:
+            audio_bytes = None
+
+    # 5. Free gTTS final fallback (English -> en-IN, Hindi/Bhojpuri/Maithili -> hi-IN)
+    if not audio_bytes:
+        audio_bytes = synthesize_gtts_mp3(plain_text, dialect=clean_dialect)
+        voice_id = "gTTS-en-IN" if clean_dialect == "english" else "gTTS-hi-IN"
         engine = "gtts"
 
     if not audio_bytes:
@@ -342,18 +447,20 @@ def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
             "s3_key": s3_key,
             "audio_url": s3_url,
             "voice_id": "browser_speech_fallback",
-            "language_code": "hi-IN",
+            "language_code": lang_code,
+            "dialect": clean_dialect,
             "engine": "client_tts",
             "mock_audio": True,
         }
 
+    content_type = detect_audio_content_type(audio_bytes)
     _AUDIO_BYTES_CACHE[s3_key] = audio_bytes
     s3 = boto3.client("s3", region_name=AWS_REGION)
     s3.put_object(
         Bucket=S3_VOICE_BUCKET,
         Key=s3_key,
         Body=audio_bytes,
-        ContentType="audio/mpeg",
+        ContentType=content_type,
     )
 
     presigned_url = s3.generate_presigned_url(
@@ -367,7 +474,8 @@ def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
         "s3_key": s3_key,
         "audio_url": presigned_url,
         "voice_id": voice_id,
-        "language_code": "hi-IN",
+        "language_code": lang_code,
+        "dialect": clean_dialect,
         "engine": engine,
         "sample_rate": "22050",
         "mock_audio": False,
@@ -412,7 +520,8 @@ def _get_or_generate_cached_advisory(plot: dict, evaluation: dict, eval_date: st
             pass
 
     advisory = _invoke_bedrock_dual_advisory(plot, evaluation)
-    audio_meta = _synthesize_and_upload_audio(s3_key, advisory["polly_script"])
+    dialect = (plot.get("dialect") or advisory.get("dialect") or "hindi").lower()
+    audio_meta = _synthesize_and_upload_audio(s3_key, advisory["polly_script"], dialect=dialect)
     audio_meta["short_audio_url"] = short_audio_url
 
     if not MOCK_AWS:
@@ -451,12 +560,18 @@ def build_sms_payload(plot: dict, evaluation: dict, short_audio_url: str) -> dic
         if rain_guardrail:
             action_en = "Ensure drainage; avoid irrigation (wet soil)."
             action_hi = "खेत से जल निकासी साफ रखें, सिंचाई न करें।"
+            action_bho = "खेत से पानी निकाले के नाली साफ राखीं, सिंचाई मत करीं।"
+            action_mai = "खेत सं जल निकासी साफ राखू, पटवन नहि करू।"
         else:
             action_en = "Light irrigation before 7PM."
             action_hi = "शाम 7 बजे से पहले हल्की सिंचाई करें।"
+            action_bho = "साँझ 7 बजे से पहिले हल्की सिंचाई जरूर कर दीं।"
+            action_mai = "सांझ 7 बजे सं पहिने हल्का पटवन अवश्य करू।"
         if blight_co:
             action_en += " Avoid morning urea."
             action_hi += " कल सुबह यूरिया न डालें।"
+            action_bho += " बिहाने यूरिया मत छींटीं।"
+            action_mai += " भोर मे यूरिया नहि छीटब।"
 
         sms_en = (
             f"FASALKAVACH [CRITICAL FROST]: {crop} ({district}) risk {impact_hr} "
@@ -472,6 +587,20 @@ def build_sms_payload(plot: dict, evaluation: dict, short_audio_url: str) -> dic
             f"सुनें: {short_audio_url}\n"
             f"सिंचाई हो जाने पर 1 लिखकर भेजें।"
         )
+        sms_bho = (
+            f"फसलकवच [पाला खतरा]: {district} ({village}) - {crop_hi} के खेत में आज रात {impact_hr} "
+            f"पाला पड़े के खतरा बा (ओस बिंदु {dew_pt}°C, हवा {wind} km/h)।\n"
+            f"उपाय: {action_bho}\n"
+            f"सुनीं: {short_audio_url}\n"
+            f"सिंचाई के बाद 1 लिख के भेजीं।"
+        )
+        sms_mai = (
+            f"फसलकवच [पाला चेतावनी]: {district} ({village}) - {crop_hi} खेत मे आइ राति {impact_hr} "
+            f"पाला गिरबाक खतरा अछि (ओस बिंदु {dew_pt}°C, हवा {wind} km/h)।\n"
+            f"उपाय: {action_mai}\n"
+            f"सुनू: {short_audio_url}\n"
+            f"पटवन के बाद 1 लिख कऽ पठाऊ।"
+        )
     elif risk == "BLIGHT_WATCH":
         sms_en = (
             f"FASALKAVACH [BLIGHT WATCH]: {crop} ({district}) {fog_hrs}h dense fog >90% RH.\n"
@@ -485,22 +614,55 @@ def build_sms_payload(plot: dict, evaluation: dict, short_audio_url: str) -> dic
             f"सुनें: {short_audio_url}\n"
             f"जांच के बाद 1 लिखकर भेजें।"
         )
+        sms_bho = (
+            f"फसलकवच [झुलसा सतर्कता]: {district} ({village}) - {crop_hi} पर {fog_hrs} घंटा से घना कोहरा (>90% नमी) बा।\n"
+            f"उपाय: आज यूरिया मत छींटीं, बिहाने पत्ता के जांच करीं।\n"
+            f"सुनीं: {short_audio_url}\n"
+            f"जांच के बाद 1 लिख के भेजीं।"
+        )
+        sms_mai = (
+            f"फसलकवच [झुलसा सतर्कता]: {district} ({village}) - {crop_hi} पर {fog_hrs} घंटा सं घना कुहेस (>90% नमी) अछि।\n"
+            f"उपाय: आइ यूरिया नहि छीटब, भोर मे पात देखू।\n"
+            f"सुनू: {short_audio_url}\n"
+            f"जांच के बाद 1 लिख कऽ पठाऊ।"
+        )
     else:
         sms_en = (
-            f"FASALKAVACH [SAFE]: {crop} ({district}) normal tonight "
-            f"(Dew Pt {dew_pt}C). No intervention needed."
+            f"FASALKAVACH [4 PM SAFE]: {crop} ({district}) normal tonight "
+            f"(Dew Pt {dew_pt}C). No frost/blight action needed.\n"
+            f"Audio: {short_audio_url}"
         )
         sms_hi = (
-            f"फसलकवच [सुरक्षित]: {district} ({village}) - {crop_hi} के लिए आज रात मौसम सामान्य है।"
+            f"फसलकवच [4 PM सुरक्षित]: {district} ({village}) - {crop_hi} के लिए आज रात मौसम सुरक्षित है।\n"
+            f"सुनें: {short_audio_url}"
+        )
+        sms_bho = (
+            f"फसलकवच [4 PM सुरक्षित]: {district} ({village}) - {crop_hi} के फसल खातिर आज रात मौसम सुरक्षित बा।\n"
+            f"सुनीं: {short_audio_url}"
+        )
+        sms_mai = (
+            f"फसलकवच [4 PM सुरक्षित]: {district} ({village}) - {crop_hi} खेत लेल आइ राति मौसम सुरक्षित अछि।\n"
+            f"सुनू: {short_audio_url}"
         )
 
     dialect = (plot.get("dialect") or "hindi").lower()
-    primary_sms = sms_en if dialect == "english" else sms_hi
+    primary_sms = (
+        sms_en
+        if dialect == "english"
+        else sms_bho
+        if dialect == "bhojpuri"
+        else sms_mai
+        if dialect == "maithili"
+        else sms_hi
+    )
     wa_link = f"https://wa.me/?text={quote(primary_sms)}"
 
     return {
         "sms_en": sms_en,
         "sms_hi": sms_hi,
+        "sms_bho": sms_bho,
+        "sms_mai": sms_mai,
+        "dialect": dialect,
         "primary_sms": primary_sms,
         "char_count_en": len(sms_en),
         "short_audio_url": short_audio_url,
@@ -655,6 +817,9 @@ def dispatch_consolidated_household_digest(phone_number: str, items: list, dispa
         )
 
     lines_hi.append("सिंचाई हो जाने पर 1 लिखकर भेजें।")
+    first_plot_id = items[0]["plot"].get("plot_id", "plot-demo") if items else "plot-demo"
+    short_url = f"{PUBLIC_AUDIO_BASE_URL}/a/{first_plot_id}"
+    lines_hi.append(f"सुनें: {short_url}")
     digest_hi = "\n".join(lines_hi)
     digest_en = "\n".join(lines_en)
     sns_res = _dispatch_sns(phone_number, digest_hi) if dispatch_sms else {"status": "skipped"}

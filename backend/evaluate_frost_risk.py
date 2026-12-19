@@ -13,7 +13,7 @@ Evaluates:
   5. Conflict Priority & Shared Phone Grouping: CRITICAL_FROST prioritized over BLIGHT_WATCH.
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
@@ -33,6 +33,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 MOCK_AWS = os.getenv("MOCK_AWS", "true").lower() == "true"
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+SEND_SAFE_DAILY_SMS = os.getenv("SEND_SAFE_DAILY_SMS", "false").lower() == "true"
 
 BASE_FROST_THRESHOLD_C = 4.0
 RAIN_GUARDRAIL_MM = 2.0
@@ -489,12 +490,18 @@ def evaluate_plot_risk(
     }
 
 
-def group_alerts_by_phone(evaluated_items: list, dispatch_sms: bool = True) -> list:
+def group_alerts_by_phone(
+    evaluated_items: list,
+    dispatch_sms: bool = True,
+    send_safe: bool | None = None,
+) -> list:
     """
     Edge Case: Shared Household / Village Phone.
-    Groups all plots mapped to the same phone at 4:00 PM IST so the household receives
-    one consolidated SMS digest instead of duplicate spam. Keeps all-SAFE households silent.
+    Groups all plots mapped to the same phone at 4:00 PM IST so multi-plot households
+    receive one consolidated SMS digest instead of duplicate spam.
+    Includes all-SAFE households when send_safe / SEND_SAFE_DAILY_SMS is True.
     """
+    include_safe = SEND_SAFE_DAILY_SMS if send_safe is None else bool(send_safe)
     by_phone = defaultdict(list)
     for item in evaluated_items:
         phone = item["plot"].get("phone") or item["plot"].get("phone_number") or "+910000000000"
@@ -506,7 +513,7 @@ def group_alerts_by_phone(evaluated_items: list, dispatch_sms: bool = True) -> l
             item["evaluation"].get("risk_level") in ("CRITICAL_FROST", "BLIGHT_WATCH")
             for item in group
         )
-        if len(group) > 1 and has_active_risk:
+        if len(group) > 1 and (has_active_risk or include_safe):
             digests.append(
                 dispatch_consolidated_household_digest(
                     phone, group, dispatch_sms=dispatch_sms
@@ -556,9 +563,16 @@ def _persist_risk_log(evaluation: dict, advisory_result: dict = None) -> None:
     log_entry = dict(evaluation)
     if advisory_result:
         audio = advisory_result.get("audio") or {}
+        adv = advisory_result.get("advisory") or {}
         log_entry["audio_url"] = audio.get("audio_url")
         log_entry["s3_key"] = audio.get("s3_key")
         log_entry["short_audio_url"] = audio.get("short_audio_url")
+        log_entry["mock_audio"] = audio.get("mock_audio", True)
+        log_entry["audio_engine"] = audio.get("engine")
+        if adv.get("display_text"):
+            log_entry["display_text"] = adv.get("display_text")
+        if adv.get("dialect"):
+            log_entry["advisory_dialect"] = adv.get("dialect")
         log_entry["sms_dispatched"] = (
             advisory_result.get("sns", {}).get("status") not in ("skipped", "skipped_safe")
         )
@@ -786,16 +800,26 @@ def _load_plots_and_offsets() -> tuple:
     return plots, offsets
 
 
-def run_scheduled_4pm_batch(dispatch_sms: bool = True, weather_fetcher=None) -> dict:
+def run_scheduled_4pm_batch(
+    dispatch_sms: bool = True,
+    weather_fetcher=None,
+    send_safe: bool | None = None,
+) -> dict:
     """
     Runs the 4:00 PM IST EventBridge evaluation across all registered plots:
       1. Batches Open-Meteo weather fetch ONCE per village cluster.
       2. Evaluates each plot in memory against its cluster weather payload.
-      3. Keeps SAFE plots silent (skips Bedrock, Polly, and SNS).
+      3. Sends individual SMS for single-plot farmers and consolidated SMS for shared phones.
+      4. Sends daily SAFE status SMS when SEND_SAFE_DAILY_SMS is enabled (otherwise keeps SAFE silent).
     """
+    include_safe = SEND_SAFE_DAILY_SMS if send_safe is None else bool(send_safe)
     plots, offsets = _load_plots_and_offsets()
     cluster_weather_map, weather_api_calls = fetch_cluster_weather_batch(
         plots, fetcher=weather_fetcher
+    )
+
+    phone_counts = Counter(
+        (p.get("phone") or p.get("phone_number") or "+910000000000") for p in plots
     )
 
     evaluated_items = []
@@ -811,16 +835,25 @@ def run_scheduled_4pm_batch(dispatch_sms: bool = True, weather_fetcher=None) -> 
         )
         evaluated_items.append({"plot": plot, "evaluation": ev})
 
+        phone = plot.get("phone") or plot.get("phone_number") or "+910000000000"
+        is_shared_phone = phone_counts[phone] > 1
+        should_notify_plot = ev["risk_level"] in ("CRITICAL_FROST", "BLIGHT_WATCH") or include_safe
+
         advisory_res = None
-        if ev["risk_level"] in ("CRITICAL_FROST", "BLIGHT_WATCH"):
+        if should_notify_plot:
             advisory_res = generate_and_dispatch_alert(
-                plot, ev, dispatch_sms=False  # Grouped/household SMS handled below
+                plot,
+                ev,
+                dispatch_sms=bool(dispatch_sms and not is_shared_phone),
+                silent_safe=not include_safe,
             )
             alerts.append(advisory_res)
 
         _persist_risk_log(ev, advisory_res)
 
-    household_digests = group_alerts_by_phone(evaluated_items, dispatch_sms=dispatch_sms)
+    household_digests = group_alerts_by_phone(
+        evaluated_items, dispatch_sms=dispatch_sms, send_safe=include_safe
+    )
     return {
         "evaluated_count": len(evaluated_items),
         "clusters_batched": len(cluster_weather_map),

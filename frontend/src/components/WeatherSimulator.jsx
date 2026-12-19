@@ -12,7 +12,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { runRiskEvaluation } from "../services/api";
-import { speakVoiceText, stopVoicePlayback } from "../utils/voice";
+import { playAdvisoryAudio, stopAdvisoryAudio } from "../utils/audioPlayer";
 
 const PRESETS = [
   {
@@ -82,7 +82,7 @@ export default function WeatherSimulator({
   }, []);
 
   const stopPlayback = () => {
-    stopVoicePlayback();
+    stopAdvisoryAudio();
     setIsPlaying(false);
   };
 
@@ -91,8 +91,13 @@ export default function WeatherSimulator({
       stopPlayback();
       return;
     }
+    const audioMeta = result?.advisory_dispatch?.audio;
     setIsPlaying(true);
-    speakVoiceText(textToSpeak, {
+    playAdvisoryAudio({
+      id: "weather-sim-advisory",
+      audioUrl: audioMeta?.audio_url || "",
+      mockAudio: Boolean(audioMeta?.mock_audio ?? true),
+      text: textToSpeak,
       dialect: simDialect,
       onEnd: () => setIsPlaying(false),
     });
@@ -427,12 +432,27 @@ export default function WeatherSimulator({
               </div>
 
               <div className="bg-slate-900 rounded-xl p-2.5 border border-slate-800 text-xs whitespace-pre-line font-devanagari text-slate-100 leading-relaxed">
-                {smsLang === "hi" ? smsMeta?.sms_hi : smsMeta?.sms_en}
+                {smsLang === "hi"
+                  ? smsMeta?.primary_sms || smsMeta?.sms_hi
+                  : smsMeta?.sms_en}
               </div>
 
-              <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-                <span>To: {selectedPlot?.phone_number} (Transactional)</span>
-                <span>{smsMeta?.char_count_en} chars (2-part GSM)</span>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                <span>To: {selectedPlot?.phone_number} ({simDialect})</span>
+                <span
+                  className={`font-bold ${
+                    result?.advisory_dispatch?.sns?.status === "dispatched_textbee" ||
+                    result?.advisory_dispatch?.sns?.status === "dispatched"
+                      ? "text-emerald-400"
+                      : "text-amber-400"
+                  }`}
+                >
+                  {result?.advisory_dispatch?.sns?.status === "dispatched_textbee"
+                    ? "SMS Sent (TextBee)"
+                    : result?.advisory_dispatch?.sns?.status
+                    ? `Status: ${result.advisory_dispatch.sns.status}`
+                    : "Local Preview"}
+                </span>
               </div>
             </div>
 

@@ -355,6 +355,9 @@ def test_path_b_free_plan_graceful_fallback(monkeypatch):
     monkeypatch.setattr(send_voice_alert, "_ADVISORY_CACHE", {})
     monkeypatch.setattr(boto3, "client", lambda *a, **k: _MockFreePlanBotoClient())
     monkeypatch.setattr(boto3, "resource", lambda *a, **k: type("R", (), {"Table": lambda *ta, **tk: _MockTable()})())
+    monkeypatch.setattr(send_voice_alert, "synthesize_gemini_tts", lambda *a, **k: (None, ""))
+    monkeypatch.setattr(send_voice_alert, "synthesize_edge_tts_mp3", lambda *a, **k: (None, ""))
+    monkeypatch.setattr(send_voice_alert, "synthesize_bhashini_tts", lambda *a, **k: (None, ""))
     monkeypatch.setattr(send_voice_alert, "synthesize_gtts_mp3", lambda *a, **k: b"ID3-fake-mp3-bytes")
     monkeypatch.setattr(send_voice_alert, "send_textbee_sms", lambda *a, **k: None)
     monkeypatch.setattr(send_voice_alert, "send_twilio_sms", lambda *a, **k: None)
@@ -411,3 +414,187 @@ def test_path_b_free_plan_graceful_fallback(monkeypatch):
     )
     otp_tb = auth.request_otp("9835011201")
     assert otp_tb["delivery_channel"] == "textbee_sms"
+
+
+def test_daily_safe_sms_strict_otp_regional_tts_and_gemini_audio(monkeypatch):
+    import chat_advisor
+    import send_voice_alert
+
+    # 1. Strict OTP mode: when OTP_FALLBACK_ECHO=false in live mode, never expose dev_otp_hint
+    class _MockOtpTable:
+        def put_item(self, **kwargs):
+            return {}
+
+    import boto3
+
+    monkeypatch.setattr(auth, "MOCK_AWS", False)
+    monkeypatch.setenv("OTP_FALLBACK_ECHO", "false")
+    monkeypatch.setattr(
+        boto3,
+        "resource",
+        lambda *a, **k: type("R", (), {"Table": lambda *ta, **tk: _MockOtpTable()})(),
+    )
+    monkeypatch.setattr(auth, "send_textbee_sms", lambda *a, **k: {"status": "dispatched_textbee"})
+    monkeypatch.setattr(auth, "send_twilio_sms", lambda *a, **k: None)
+    monkeypatch.setattr(auth, "send_telegram_text", lambda *a, **k: None)
+    strict_otp = auth.request_otp("9835011201")
+    assert strict_otp["delivery_channel"] == "textbee_sms"
+    assert "dev_otp_hint" not in strict_otp
+
+    # 2. Dialect-accurate polly_script (Bhojpuri & English)
+    bhojpuri_plot = {
+        "plot_id": "p-bho-1",
+        "cluster_id": "nalanda-hilsa",
+        "village": "Hilsa",
+        "district": "Nalanda",
+        "crop_type": "Potato",
+        "growth_stage": "Tuber/Pod",
+        "dialect": "bhojpuri",
+    }
+    adv_bho = send_voice_alert._build_mock_dual_advisory(
+        bhojpuri_plot, {"risk_level": "CRITICAL_FROST", "adjusted_t_min": 2.4}
+    )
+    assert "प्रणाम किसान भाई लोगन" in adv_bho["polly_script"]
+
+    # 3. Daily 4 PM SAFE SMS includes single-plot & shared-phone SAFE alerts when send_safe=True
+    def warm_weather(lat, lon):
+        return {
+            "weather_source": "unit_test_warm",
+            "hourly": {
+                "time": [f"2026-12-19T{h:02d}:00" for h in range(6)],
+                "temperature_2m": [11.5] * 6,
+                "relative_humidity_2m": [72] * 6,
+                "dew_point_2m": [6.5] * 6,
+                "wind_speed_10m": [7.0] * 6,
+                "cloud_cover": [40.0] * 6,
+                "precipitation": [0.0] * 6,
+            },
+        }
+
+    batch_safe = evaluate_frost_risk.run_scheduled_4pm_batch(
+        dispatch_sms=True, weather_fetcher=warm_weather, send_safe=True
+    )
+    assert batch_safe["alerts_generated"] == batch_safe["evaluated_count"]
+    assert len(batch_safe["household_digests"]) >= 1
+
+    # 4. Crop voice input works via Gemini Multimodal Audio (no Sarvam/OpenAI key needed)
+    monkeypatch.setattr(chat_advisor, "MOCK_AWS", False)
+    monkeypatch.setattr(
+        chat_advisor,
+        "generate_gemini_audio_chat",
+        lambda **kwargs: {
+            "transcript": "क्या आज रात सिंचाई करें?",
+            "reply": "आज रात पाला पड़ने की संभावना है, शाम 7 बजे से पहले हल्की सिंचाई करें।",
+            "topic": "irrigation",
+        },
+    )
+    voice_res = chat_advisor.transcribe_and_answer_audio(
+        audio_bytes=b"fake-webm-audio",
+        content_type="audio/webm",
+        plot=bhojpuri_plot,
+        evaluation={"risk_level": "CRITICAL_FROST", "adjusted_t_min": 2.4},
+        language="hindi",
+    )
+    assert voice_res["source"] == "gemini_audio"
+    assert "सिंचाई" in voice_res["transcript"]
+
+    # 5. Live leaf triage does not return fake Late Blight when Vision AI is unavailable for real bytes
+    monkeypatch.setattr(analyze_leaf_photo, "MOCK_AWS", False)
+    monkeypatch.setattr(analyze_leaf_photo, "generate_gemini_json", lambda *a, **k: None)
+    monkeypatch.setattr(
+        boto3,
+        "client",
+        lambda *a, **k: type(
+            "C",
+            (),
+            {
+                "converse": lambda *ca, **ck: (_ for _ in ()).throw(RuntimeError("blocked")),
+                "synthesize_speech": lambda *sa, **sk: (_ for _ in ()).throw(RuntimeError("blocked")),
+                "put_object": lambda *pa, **pk: {},
+                "generate_presigned_url": lambda *ga, **gk: "https://s3.example/audio.mp3",
+            },
+        )(),
+    )
+    import ai_providers
+    import send_voice_alert as sva
+
+    monkeypatch.setattr(sva, "MOCK_AWS", False)
+    monkeypatch.setattr(sva, "synthesize_gemini_tts", lambda *a, **k: (None, ""))
+    monkeypatch.setattr(sva, "synthesize_edge_tts_mp3", lambda *a, **k: (None, ""))
+    monkeypatch.setattr(sva, "synthesize_bhashini_tts", lambda *a, **k: (None, ""))
+    monkeypatch.setattr(sva, "synthesize_gtts_mp3", lambda *a, **k: b"ID3-fake")
+    leaf_res = analyze_leaf_photo.triage_leaf_image(
+        image_base64="aGVsbG8=",
+        crop_type="Potato",
+        dialect="english",
+    )
+    assert leaf_res["diagnosis"] == "UNRECOGNIZED"
+    assert leaf_res["is_fallback"] is True
+
+    # 6. Gemini TTS PCM->WAV header wrapping + edge_tts fallback verification
+    wav_bytes = ai_providers._pcm_to_wav_bytes(b"\x00\x01" * 100, sample_rate=24000)
+    assert wav_bytes[:4] == b"RIFF" and wav_bytes[8:12] == b"WAVE"
+    assert ai_providers.detect_audio_content_type(wav_bytes) == "audio/wav"
+
+    monkeypatch.setattr(sva, "synthesize_gemini_tts", lambda *a, **k: (wav_bytes, "Kore"))
+    gem_audio = sva._synthesize_and_upload_audio("test/gem.wav", "<speak>test</speak>", dialect="bhojpuri")
+    assert gem_audio["engine"] == "gemini_tts"
+    assert gem_audio["voice_id"] == "Gemini-Kore"
+    assert gem_audio["mock_audio"] is False
+
+    monkeypatch.setattr(sva, "synthesize_gemini_tts", lambda *a, **k: (None, ""))
+    monkeypatch.setattr(sva, "synthesize_edge_tts_mp3", lambda *a, **k: (b"ID3-edge", "en-IN-NeerjaNeural"))
+    edge_audio = sva._synthesize_and_upload_audio("test/edge.mp3", "<speak>hello</speak>", dialect="english")
+    assert edge_audio["engine"] == "edge_tts"
+    assert edge_audio["voice_id"] == "en-IN-NeerjaNeural"
+
+    # 7. Regional SMS payloads (Bhojpuri, Maithili, English) + public leaf/chat routes when ALLOW_ANON_DEV=false
+    import api_handler
+
+    sms_bho = sva.build_sms_payload(
+        {**bhojpuri_plot, "dialect": "bhojpuri"},
+        {"risk_level": "CRITICAL_FROST", "dew_point": 1.8, "wind_speed_kmh": 2.0},
+        "https://example.com/a/p-bho-1",
+    )
+    assert "पड़े के खतरा बा" in sms_bho["primary_sms"]
+
+    sms_mai = sva.build_sms_payload(
+        {**bhojpuri_plot, "dialect": "maithili"},
+        {"risk_level": "CRITICAL_FROST", "dew_point": 1.8, "wind_speed_kmh": 2.0},
+        "https://example.com/a/p-mai-1",
+    )
+    assert "गिरबाक खतरा अछि" in sms_mai["primary_sms"]
+
+    sms_en = sva.build_sms_payload(
+        {**bhojpuri_plot, "dialect": "english"},
+        {"risk_level": "CRITICAL_FROST", "dew_point": 1.8, "wind_speed_kmh": 2.0},
+        "https://example.com/a/p-en-1",
+    )
+    assert "FASALKAVACH [CRITICAL FROST]" in sms_en["primary_sms"]
+
+    monkeypatch.setattr(api_handler, "ALLOW_ANON_DEV", False)
+    pub_chat = api_handler.lambda_handler(
+        {
+            "rawPath": "/api/chat",
+            "requestContext": {"http": {"method": "POST"}},
+            "headers": {},
+            "body": json.dumps(
+                {
+                    "plot": bhojpuri_plot,
+                    "evaluation": {"risk_level": "SAFE", "adjusted_t_min": 10.0},
+                    "messages": [{"role": "user", "text": "Should I irrigate?"}],
+                    "language": "hindi",
+                }
+            ),
+        }
+    )
+    assert pub_chat["statusCode"] == 200
+    pub_leaf = api_handler.lambda_handler(
+        {
+            "rawPath": "/api/leaf-triage",
+            "requestContext": {"http": {"method": "POST"}},
+            "headers": {},
+            "body": json.dumps({"crop_type": "Potato", "demo_hint": "healthy"}),
+        }
+    )
+    assert pub_leaf["statusCode"] == 200

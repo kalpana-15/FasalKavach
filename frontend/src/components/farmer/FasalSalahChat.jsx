@@ -229,6 +229,7 @@ export default function FasalSalahChat({
       topic: res.topic || "general",
       text: res.reply,
       followUps: res.followUps || [],
+      audio: res.audio || null,
       createdAt: new Date().toISOString(),
     };
 
@@ -238,6 +239,8 @@ export default function FasalSalahChat({
     if (speakReply) {
       playAdvisoryAudio({
         id: botMsg.id,
+        audioUrl: botMsg.audio?.audio_url || "",
+        mockAudio: Boolean(botMsg.audio?.mock_audio ?? true),
         text: botMsg.text,
         dialect: chatLang,
       });
@@ -322,11 +325,17 @@ export default function FasalSalahChat({
         if (ev.data?.size > 0) chunks.push(ev.data);
       };
 
+      setMicHint("Listening (up to 6s)... Tap mic again to send now.");
+
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         setListeningMic(false);
         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-        if (blob.size < 400) return;
+        if (blob.size < 400) {
+          setMicHint("No clear audio captured. Speak near the microphone and try again.");
+          return;
+        }
+        setMicHint("Analyzing your voice with FasalKavach AI...");
         setIsTyping(true);
         const res = await askFasalSalahAudioUpload({
           audioBlob: blob,
@@ -336,10 +345,12 @@ export default function FasalSalahChat({
           language: chatLang,
         });
         setIsTyping(false);
+        setMicHint("");
 
         if (res?.unsupportedLocal) {
           setMicHint(
-            "Browser blocked built-in voice (common in Brave) and no ASR key is set. Open in Chrome/Edge on localhost (or HTTPS), or set SARVAM_API_KEY / OPENAI_API_KEY in backend."
+            res?.message ||
+              "Could not transcribe voice right now. Check internet/login or type your question below."
           );
           return;
         }
@@ -356,17 +367,24 @@ export default function FasalSalahChat({
             topic: res.topic || "general",
             text: res.reply,
             followUps: res.followUps || [],
+            audio: res.audio || null,
             createdAt: new Date().toISOString(),
           };
           setMessages((prev) => [...prev, userMsg, botMsg]);
-          playAdvisoryAudio({ id: botMsg.id, text: botMsg.text, dialect: chatLang });
+          playAdvisoryAudio({
+            id: botMsg.id,
+            audioUrl: botMsg.audio?.audio_url || "",
+            mockAudio: Boolean(botMsg.audio?.mock_audio ?? true),
+            text: botMsg.text,
+            dialect: chatLang,
+          });
         }
       };
 
       recorder.start();
       setTimeout(() => {
         if (recorder.state === "recording") recorder.stop();
-      }, 5000);
+      }, 6000);
     } catch {
       setListeningMic(false);
       setMicHint(
@@ -654,6 +672,8 @@ export default function FasalSalahChat({
                       onClick={() =>
                         playAdvisoryAudio({
                           id: msg.id,
+                          audioUrl: msg.audio?.audio_url || "",
+                          mockAudio: Boolean(msg.audio?.mock_audio ?? true),
                           text: msg.text,
                           dialect: chatLang,
                         })

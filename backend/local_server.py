@@ -258,6 +258,7 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                     filename=body.get("filename", ""),
                     crop_type=body.get("crop_type", "Potato"),
                     demo_hint=body.get("demo_hint", ""),
+                    dialect=body.get("dialect", "hindi"),
                 )
                 self._send_json(200, res)
                 return

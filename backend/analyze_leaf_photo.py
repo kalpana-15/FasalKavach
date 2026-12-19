@@ -88,8 +88,10 @@ def triage_leaf_image(
     filename: str = "",
     crop_type: str = "Potato",
     demo_hint: str = "",
+    dialect: str = "hindi",
 ) -> dict:
     eval_date = datetime.now(IST).strftime("%Y-%m-%d")
+    clean_dialect = (dialect or "hindi").lower()
 
     if MOCK_AWS:
         cat = _infer_mock_category(filename, demo_hint)
@@ -97,32 +99,47 @@ def triage_leaf_image(
         audio_meta = _synthesize_and_upload_audio(
             f"advisories/leaf-triage-{cat.lower()}/{eval_date}.mp3",
             verdict["polly_script"],
+            dialect=clean_dialect,
         )
         return {
             "crop_type": crop_type,
             "model_used": "mock-bedrock-vision",
+            "is_fallback": True,
             **verdict,
             "audio": audio_meta,
         }
 
     img_format = "png" if "png" in media_type.lower() else "jpeg"
     raw_b64 = image_base64.split(",")[-1] if image_base64 else ""
-    image_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
+    try:
+        image_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
+    except Exception:
+        image_bytes = b""
 
     system_prompt = (
-        "You are an Indian plant pathologist inspecting a crop leaf photo. "
-        "Return ONLY valid JSON with keys: diagnosis (LATE_BLIGHT|FROST_BURN|HEALTHY), "
-        "diagnosis_label_hi, diagnosis_label_en, confidence_pct (int), severity (LOW|MEDIUM|HIGH), "
-        "verdict_lines_hi (array of 3 concise Hindi sentences), "
-        "polly_script (SSML <speak>...</speak> Hindi audio summary with <break time=\"400ms\"/>)."
+        "You are an expert Indian plant pathologist diagnosing crop leaves for smallholder farmers. "
+        "Carefully inspect ONLY what is visibly present in the image — never guess blindly. "
+        "Return ONLY valid JSON with keys: "
+        "is_crop_leaf (bool), "
+        "diagnosis (LATE_BLIGHT|FROST_BURN|OTHER_DISEASE|HEALTHY|UNRECOGNIZED), "
+        "diagnosis_label_hi (clear short label in Devanagari/English), "
+        "diagnosis_label_en (clear English clinical title), "
+        "confidence_pct (int 0-100), "
+        "severity (LOW|MEDIUM|HIGH), "
+        "observed_symptoms (array of 2 short visual observations you directly see in the photo), "
+        f"verdict_lines_hi (array of 3 concise actionable sentences written in {clean_dialect} dialect), "
+        f"polly_script (SSML <speak>...</speak> voice summary in {clean_dialect} dialect with <break time=\"400ms\"/> before action). "
+        "If the image is NOT a plant/leaf or is too blurry, set is_crop_leaf=false and diagnosis=UNRECOGNIZED."
     )
     prompt = (
-        f"Inspect this {crop_type} leaf photo (filename hint: {filename or 'none'}, hint: {demo_hint or 'none'}) "
-        "and classify into LATE_BLIGHT, FROST_BURN, or HEALTHY."
+        f"Inspect this uploaded image for a {crop_type} farm (optional hint: {demo_hint or 'none'}). "
+        "Distinguish Late Blight (dark water-soaked necrotic spots/halos), Radiative Frost Burn "
+        "(curled blackened/water-frozen apical margins), Other Disease/Nutrient stress, Healthy Foliage, or Unrecognized."
     )
 
     parsed = None
-    model_used = "template_fallback"
+    model_used = "offline_template_fallback"
+    is_fallback = True
 
     if image_bytes:
         gemini_res = generate_gemini_json(
@@ -134,7 +151,8 @@ def triage_leaf_image(
         )
         if gemini_res and gemini_res.get("diagnosis"):
             parsed = gemini_res
-            model_used = "gemini-2.0-flash"
+            model_used = gemini_res.pop("_model_used", None) or "gemini-vision"
+            is_fallback = False
 
     if not parsed and image_bytes:
         try:
@@ -159,22 +177,44 @@ def triage_leaf_image(
             if match:
                 parsed = json.loads(match.group(0))
                 model_used = BEDROCK_MODEL_ID
+                is_fallback = False
         except Exception:
             parsed = None
 
     if not parsed:
-        cat = _infer_mock_category(filename, demo_hint)
-        parsed = dict(MOCK_VERDICTS[cat])
+        if image_bytes and not demo_hint:
+            parsed = {
+                "is_crop_leaf": True,
+                "diagnosis": "UNRECOGNIZED",
+                "diagnosis_label_hi": "फोटो विश्लेषण अभी उपलब्ध नहीं (Retry Photo Check)",
+                "diagnosis_label_en": "Live Vision Service Temporarily Unavailable",
+                "confidence_pct": 0,
+                "severity": "LOW",
+                "observed_symptoms": ["Live AI vision could not inspect this photo right now."],
+                "verdict_lines_hi": [
+                    "लाइव AI पत्ता जांच सेवा अभी उपलब्ध नहीं हो सकी, इसलिए गलत परिणाम नहीं दिखाया गया है।",
+                    "कृपया दिन की साफ रोशनी में पत्ती की नज़दीकी फोटो दोबारा अपलोड करें।",
+                    "आपात स्थिति में अपने क्षेत्र के कृषि विशेषज्ञ या सरपंच से संपर्क करें।",
+                ],
+                "polly_script": (
+                    "<speak>लाइव पत्ता जांच सेवा अभी उपलब्ध नहीं हो सकी। कृपया साफ रोशनी में पत्ती की फोटो दोबारा भेजें।</speak>"
+                ),
+            }
+        else:
+            cat = _infer_mock_category(filename, demo_hint)
+            parsed = dict(MOCK_VERDICTS[cat])
 
     diag = parsed.get("diagnosis", "unknown").lower()
     audio_meta = _synthesize_and_upload_audio(
-        f"advisories/leaf-triage-{diag}/{eval_date}.mp3",
+        f"advisories/leaf-triage-{diag}-{clean_dialect}/{eval_date}.mp3",
         parsed.get("polly_script", MOCK_VERDICTS["LATE_BLIGHT"]["polly_script"]),
+        dialect=clean_dialect,
     )
 
     return {
         "crop_type": crop_type,
         "model_used": model_used,
+        "is_fallback": is_fallback,
         **parsed,
         "audio": audio_meta,
     }

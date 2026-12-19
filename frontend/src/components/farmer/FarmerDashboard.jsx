@@ -184,11 +184,21 @@ export default function FarmerDashboard({
 
   const dialect = (activePlot?.dialect || "hindi").toLowerCase();
   const voiceScript =
+    ev?.display_text ||
     advisoryBundle?.advisory?.display_text ||
     advisoryBundle?.advisory?.polly_plain_text ||
     "";
-  const audioUrl = advisoryBundle?.audio?.audio_url || "";
-  const isMockAudio = Boolean(advisoryBundle?.audio?.mock_audio ?? true);
+  const apiBase = import.meta.env.VITE_API_BASE_URL || "";
+  const hasRealBackendAudio =
+    Boolean(ev?.audio_url && ev?.mock_audio === false) ||
+    Boolean(ev?.s3_key && apiBase) ||
+    Boolean(cachedPayload?.advisoryBundle?.audio?.mock_audio === false && cachedPayload?.advisoryBundle?.audio?.audio_url);
+  const audioUrl =
+    (ev?.audio_url && ev?.mock_audio === false ? ev.audio_url : "") ||
+    (ev?.s3_key && apiBase && activePlot?.plot_id ? `${apiBase}/a/${activePlot.plot_id}` : "") ||
+    advisoryBundle?.audio?.audio_url ||
+    "";
+  const isMockAudio = !hasRealBackendAudio;
 
   const handleToggleVoice = (sourceId = "hero-advisory") => {
     playAdvisoryAudio({

@@ -175,7 +175,8 @@ def request_otp(phone_number: str) -> dict:
     }
     if delivery_error:
         resp["delivery_notice"] = delivery_error
-    if MOCK_AWS or otp_fallback_echo or delivery_channel == "fallback_pending_sms":
+    # Never expose OTP in API responses during live production unless OTP_FALLBACK_ECHO=true
+    if MOCK_AWS or otp_fallback_echo:
         resp["dev_otp_hint"] = otp if not MOCK_AWS else "123456"
     return resp
 

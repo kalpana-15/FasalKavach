@@ -329,10 +329,14 @@ export default function FarmerRegisterFlow({
       setOtpChannel("offline");
       return;
     }
+    if (!res?.sent) {
+      setErrorMsg(res?.error || "Could not send OTP SMS. Please check connection and retry.");
+      return;
+    }
     setOtpSent(true);
     setOtpVerified(false);
     setOtpChannel(res?.delivery_channel || "textbee_sms");
-    setOtpHint(res?.dev_otp_hint || "");
+    setOtpHint("");
   };
 
   const handleVerifyOtp = async () => {
@@ -349,11 +353,11 @@ export default function FarmerRegisterFlow({
       personal.full_name.trim()
     );
     setOtpBusy(false);
-    if (authRes?.token || otpCode.trim() === "123456") {
+    if (authRes?.token) {
       setOtpVerified(true);
       return true;
     }
-    setErrorMsg("Invalid or expired OTP. Please check and retry.");
+    setErrorMsg("Invalid or expired OTP. Please check the SMS on your phone and retry.");
     return false;
   };
 
@@ -1144,13 +1148,8 @@ export default function FarmerRegisterFlow({
                     </button>
                   </div>
                   <p className="text-[11px] text-[#475569]">
-                    Sent via <strong className="text-[#0F5E2E]">{otpChannel}</strong>.
-                    {otpHint ? (
-                      <>
-                        {" "}
-                        Demo fallback OTP: <strong className="text-[#0F2E1A]">{otpHint}</strong>
-                      </>
-                    ) : null}
+                    Enter the 6-digit SMS OTP delivered to +91 {normalizePhone10(personal.phone)} (channel:{" "}
+                    <strong className="text-[#0F5E2E]">{otpChannel}</strong>).
                   </p>
                 </div>
               )}

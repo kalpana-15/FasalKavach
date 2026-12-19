@@ -13,7 +13,7 @@ import re
 import urllib.request
 import uuid
 
-from ai_providers import generate_gemini_json
+from ai_providers import generate_gemini_audio_chat, generate_gemini_json
 
 def _load_dotenv_if_present() -> None:
     env_path = Path(__file__).resolve().parent / ".env"
@@ -301,10 +301,26 @@ def _build_local_reply(plot: dict, evaluation: dict, messages: list, language: s
     return {"reply": reply, "followUps": follow_ups, "topic": topic, "source": "local"}
 
 
+def _synthesize_chat_reply_audio(reply_text: str, dialect: str = "hindi") -> dict | None:
+    if not reply_text:
+        return None
+    try:
+        from datetime import datetime, timedelta, timezone
+        import hashlib
+        from send_voice_alert import _synthesize_and_upload_audio
+
+        ist_date = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
+        digest = hashlib.sha256(f"{dialect}:{reply_text}".encode("utf-8")).hexdigest()[:16]
+        s3_key = f"advisories/chat/{ist_date}/{digest}.mp3"
+        return _synthesize_and_upload_audio(s3_key, f"<speak>{reply_text}</speak>", dialect=dialect)
+    except Exception:
+        return None
+
+
 def answer_fasal_salah_chat(plot: dict, evaluation: dict, messages: list, language: str = "hindi") -> dict:
     """Answers farmer follow-up question grounded in plot telemetry and chat thread."""
+    lang = (language or plot.get("dialect") or "hindi").lower()
     if not MOCK_AWS:
-        lang = (language or plot.get("dialect") or "hindi").lower()
         history_lines = "\n".join(
             f"{m.get('role', 'user').upper()}: {m.get('text', '')}"
             for m in messages[-8:]
@@ -323,11 +339,13 @@ def answer_fasal_salah_chat(plot: dict, evaluation: dict, messages: list, langua
         gemini_res = generate_gemini_json(system_prompt, history_lines, temperature=0.25)
         if gemini_res and gemini_res.get("reply"):
             local_fallback = _build_local_reply(plot, evaluation, messages, lang)
+            reply_text = gemini_res["reply"].strip()
             return {
-                "reply": gemini_res["reply"],
+                "reply": reply_text,
                 "followUps": local_fallback["followUps"],
                 "topic": gemini_res.get("topic") or local_fallback["topic"],
                 "source": "gemini",
+                "audio": _synthesize_chat_reply_audio(reply_text, dialect=lang),
             }
 
         try:
@@ -345,16 +363,21 @@ def answer_fasal_salah_chat(plot: dict, evaluation: dict, messages: list, langua
             if m:
                 parsed = json.loads(m.group(0))
                 local_fallback = _build_local_reply(plot, evaluation, messages, lang)
+                reply_text = (parsed.get("reply") or local_fallback["reply"]).strip()
                 return {
-                    "reply": parsed.get("reply") or local_fallback["reply"],
+                    "reply": reply_text,
                     "followUps": local_fallback["followUps"],
                     "topic": parsed.get("topic") or local_fallback["topic"],
                     "source": "bedrock",
+                    "audio": _synthesize_chat_reply_audio(reply_text, dialect=lang),
                 }
         except Exception:
             pass
 
-    return _build_local_reply(plot, evaluation, messages, language)
+    fallback = _build_local_reply(plot, evaluation, messages, lang)
+    if not MOCK_AWS:
+        fallback["audio"] = _synthesize_chat_reply_audio(fallback["reply"], dialect=lang)
+    return fallback
 
 
 def _post_multipart_audio(url: str, headers: dict, fields: dict, audio_bytes: bytes, filename: str, content_type: str) -> dict | None:
@@ -397,10 +420,56 @@ def transcribe_and_answer_audio(
     language: str = "hindi",
 ) -> dict:
     """
-    Transcribes recorded farmer audio via Sarvam AI (saarika:v2) or OpenAI Whisper
-    if SARVAM_API_KEY / OPENAI_API_KEY is configured, then returns multi-turn reply.
+    Transcribes recorded farmer voice audio AND answers crop questions:
+      1. Google Gemini Multimodal Audio (uses GEMINI_API_KEY — works in Brave/all browsers)
+      2. Sarvam AI (saarika:v2) / OpenAI Whisper fallback if configured
     """
     _load_dotenv_if_present()
+    lang = (language or (plot or {}).get("dialect") or "hindi").lower()
+    active_plot = plot or {}
+    active_eval = evaluation or {}
+
+    if not MOCK_AWS and audio_bytes:
+        system_prompt = (
+            "You are FasalKavach (Fasal Salah), a hyperlocal crop advisor for Indian smallholder farmers. "
+            f"Transcribe the farmer's voice audio accurately and reply concisely in 2 helpful sentences in {lang} dialect. "
+            f"Plot telemetry: crop={active_plot.get('crop_type', 'Potato')}, "
+            f"stage={active_plot.get('growth_stage', 'Vegetative')}, "
+            f"village={active_plot.get('village', 'your village')}, "
+            f"risk={active_eval.get('risk_level', 'SAFE')}, "
+            f"min_temp={active_eval.get('adjusted_t_min', 'N/A')}C, "
+            f"humidity={active_eval.get('relative_humidity_pct', 'N/A')}%, "
+            f"safe_window={(active_eval.get('safe_window') or {}).get('action_window', 'Morning/Evening')}. "
+            'Return strict JSON: {"transcript": "...", "reply": "...", '
+            '"topic": "urea|irrigation|fog_blight|frost|morning_check|spray_fungicide|general"}.'
+        )
+        history_ctx = "\n".join(
+            f"{m.get('role', 'user').upper()}: {m.get('text', '')}"
+            for m in (messages or [])[-6:]
+        )
+        gemini_audio = generate_gemini_audio_chat(
+            audio_bytes=audio_bytes,
+            audio_mime=content_type or "audio/webm",
+            system_prompt=system_prompt,
+            user_context=f"Recent conversation:\n{history_ctx}" if history_ctx else "",
+        )
+        if gemini_audio and gemini_audio.get("transcript") and gemini_audio.get("reply"):
+            local_meta = _build_local_reply(
+                active_plot,
+                active_eval,
+                [*(messages or []), {"role": "user", "text": gemini_audio["transcript"]}],
+                lang,
+            )
+            reply_text = gemini_audio["reply"].strip()
+            return {
+                "transcript": gemini_audio["transcript"].strip(),
+                "reply": reply_text,
+                "followUps": local_meta["followUps"],
+                "topic": gemini_audio.get("topic") or local_meta["topic"],
+                "source": "gemini_audio",
+                "audio": _synthesize_chat_reply_audio(reply_text, dialect=lang),
+            }
+
     sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
     if sarvam_key.lower() in ("none", "null"):
@@ -414,7 +483,7 @@ def transcribe_and_answer_audio(
             res = _post_multipart_audio(
                 "https://api.sarvam.ai/speech-to-text",
                 headers={"api-subscription-key": sarvam_key},
-                fields={"model": "saarika:v2", "language_code": "en-IN" if language == "english" else "hi-IN"},
+                fields={"model": "saarika:v2", "language_code": "en-IN" if lang == "english" else "hi-IN"},
                 audio_bytes=audio_bytes,
                 filename=filename,
                 content_type=content_type,
@@ -428,7 +497,7 @@ def transcribe_and_answer_audio(
             res = _post_multipart_audio(
                 "https://api.openai.com/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {openai_key}"},
-                fields={"model": "whisper-1", "language": "en" if language == "english" else "hi"},
+                fields={"model": "whisper-1", "language": "en" if lang == "english" else "hi"},
                 audio_bytes=audio_bytes,
                 filename=filename,
                 content_type=content_type,
@@ -440,15 +509,15 @@ def transcribe_and_answer_audio(
     if not transcript:
         return {
             "unsupportedLocal": True,
-            "message": "Set SARVAM_API_KEY or OPENAI_API_KEY in backend/.env to transcribe recorded regional voice audio.",
+            "message": "Could not transcribe voice audio automatically. Check GEMINI_API_KEY or type your question.",
         }
 
     next_messages = [*(messages or []), {"role": "user", "text": transcript}]
     chat_res = answer_fasal_salah_chat(
-        plot=plot or {},
-        evaluation=evaluation or {},
+        plot=active_plot,
+        evaluation=active_eval,
         messages=next_messages,
-        language=language,
+        language=lang,
     )
     return {
         "transcript": transcript,

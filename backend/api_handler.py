@@ -78,6 +78,11 @@ def _get_caller(headers: dict, require_auth: bool = False) -> dict:
     raise PermissionError("Missing or invalid Authorization Bearer token")
 
 
+def _get_optional_caller(headers: dict) -> dict:
+    """Returns authenticated user if present, else a safe public-tool caller for chat & leaf triage."""
+    return extract_user_from_headers(headers or {}) or DEV_ANON_USER
+
+
 def _parse_json_body(event: dict) -> dict:
     raw = event.get("body") or ""
     if not raw:
@@ -184,17 +189,32 @@ def lambda_handler(event, context=None):
 
         if method == "POST":
             if path == "/api/chat-audio":
-                _get_caller(headers)
-                audio_bytes, filename, audio_ctype, fields = _parse_multipart_audio(event)
-                res = transcribe_and_answer_audio(
-                    audio_bytes=audio_bytes,
-                    filename=filename,
-                    content_type=audio_ctype,
-                    plot=json.loads(fields.get("plot") or "{}"),
-                    evaluation=json.loads(fields.get("evaluation") or "{}"),
-                    messages=json.loads(fields.get("messages") or "[]"),
-                    language=fields.get("language", "hindi"),
-                )
+                _get_optional_caller(headers)
+                ctype = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+                if "application/json" in ctype.lower():
+                    jbody = _parse_json_body(event)
+                    raw_b64 = str(jbody.get("audio_base64") or "").split(",")[-1]
+                    audio_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
+                    res = transcribe_and_answer_audio(
+                        audio_bytes=audio_bytes,
+                        filename=jbody.get("filename") or "voice-query.webm",
+                        content_type=jbody.get("media_type") or "audio/webm",
+                        plot=jbody.get("plot") or {},
+                        evaluation=jbody.get("evaluation") or {},
+                        messages=jbody.get("messages") or [],
+                        language=jbody.get("language", "hindi"),
+                    )
+                else:
+                    audio_bytes, filename, audio_ctype, fields = _parse_multipart_audio(event)
+                    res = transcribe_and_answer_audio(
+                        audio_bytes=audio_bytes,
+                        filename=filename,
+                        content_type=audio_ctype,
+                        plot=json.loads(fields.get("plot") or "{}"),
+                        evaluation=json.loads(fields.get("evaluation") or "{}"),
+                        messages=json.loads(fields.get("messages") or "[]"),
+                        language=fields.get("language", "hindi"),
+                    )
                 return _response(200, res)
 
             body = _parse_json_body(event)
@@ -253,18 +273,19 @@ def lambda_handler(event, context=None):
                 return _response(200, res)
 
             if path == "/api/leaf-triage":
-                _get_caller(headers)
+                _get_optional_caller(headers)
                 res = triage_leaf_image(
                     image_base64=body.get("image_base64", ""),
                     media_type=body.get("media_type", "image/jpeg"),
                     filename=body.get("filename", ""),
                     crop_type=body.get("crop_type", "Potato"),
                     demo_hint=body.get("demo_hint", ""),
+                    dialect=body.get("dialect", "hindi"),
                 )
                 return _response(200, res)
 
             if path == "/api/chat":
-                _get_caller(headers)
+                _get_optional_caller(headers)
                 res = answer_fasal_salah_chat(
                     plot=body.get("plot") or {},
                     evaluation=body.get("evaluation") or {},

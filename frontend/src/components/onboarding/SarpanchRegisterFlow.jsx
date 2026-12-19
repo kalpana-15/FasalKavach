@@ -157,29 +157,37 @@ export default function SarpanchRegisterFlow({
   const handleSendOtp = async () => {
     setErrorMsg("");
     const res = await requestOtp(formatPhoneE164(profile.phone));
+    if (!res?.sent) {
+      setErrorMsg(res?.error || "Failed to send OTP SMS. Check connection and try again.");
+      return;
+    }
     setOtpSent(true);
-    setOtpCode(res.dev_otp_hint || "");
+    setOtpCode("");
     setOtpVerified(false);
   };
 
   const handleVerifyOtp = async () => {
     if (otpCode.trim().length < 4) {
-      setErrorMsg("Enter the verification code.");
+      setErrorMsg("Enter the verification code sent to your phone.");
       return;
     }
     const authRes = await verifyOtp(formatPhoneE164(profile.phone), otpCode, profile.name);
-    if (authRes || otpCode.trim() === "123456" || otpCode.trim() === "4821") {
+    if (authRes?.token) {
       setOtpVerified(true);
       setErrorMsg("");
     } else {
-      setErrorMsg("Invalid OTP code. Please check and retry.");
+      setErrorMsg("Invalid or expired OTP code. Please check your SMS and retry.");
     }
   };
 
-  const handleStep2 = () => {
+  const handleStep2 = async () => {
     if (!otpVerified) {
-      // Allow seamless progression if user taps Verify & Continue after code entry
       if (otpSent && otpCode.trim().length >= 4) {
+        const authRes = await verifyOtp(formatPhoneE164(profile.phone), otpCode, profile.name);
+        if (!authRes?.token) {
+          setErrorMsg("Invalid or expired OTP code. Please verify before continuing.");
+          return;
+        }
         setOtpVerified(true);
       } else {
         setErrorMsg("Please verify your mobile OTP before adding village farmers.");

@@ -57,10 +57,26 @@ Parameters:
     Type: String
     Default: none
     Description: Optional Telegram chat ID for alert delivery
+  BhashiniUserId:
+    Type: String
+    Default: none
+    Description: Optional Digital India BHASHINI User ID for native Hindi/Bhojpuri/Maithili TTS
+  BhashiniUlcaApiKey:
+    Type: String
+    Default: none
+    Description: Optional BHASHINI ULCA API Key
+  BhashiniInferenceKey:
+    Type: String
+    Default: none
+    Description: Optional BHASHINI Dhruva Inference Authorization Key
+  SendSafeDailySms:
+    Type: String
+    Default: "true"
+    Description: Set true to send daily 4 PM IST SAFE status SMS in addition to risk alerts
   OtpFallbackEcho:
     Type: String
     Default: "false"
-    Description: Set true only for testing when no SMS/Telegram provider is configured
+    Description: Keep false in production so OTPs are sent strictly to phone SMS (never shown on UI)
 
 Globals:
   Function:
@@ -78,6 +94,7 @@ Globals:
         SARVAM_API_KEY: !Ref SarvamApiKey
         OPENAI_API_KEY: !Ref OpenAiApiKey
         GEMINI_API_KEY: !Ref GeminiApiKey
+        GEMINI_MODEL: "gemini-flash-latest"
         TEXTBEE_API_KEY: !Ref TextbeeApiKey
         TEXTBEE_DEVICE_ID: !Ref TextbeeDeviceId
         TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
@@ -85,6 +102,10 @@ Globals:
         TWILIO_FROM_NUMBER: !Ref TwilioFromNumber
         TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
         TELEGRAM_CHAT_ID: !Ref TelegramChatId
+        BHASHINI_USER_ID: !Ref BhashiniUserId
+        BHASHINI_ULCA_API_KEY: !Ref BhashiniUlcaApiKey
+        BHASHINI_INFERENCE_KEY: !Ref BhashiniInferenceKey
+        SEND_SAFE_DAILY_SMS: !Ref SendSafeDailySms
         OTP_FALLBACK_ECHO: !Ref OtpFallbackEcho
 
 Resources:
