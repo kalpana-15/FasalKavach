@@ -10,6 +10,8 @@ __pycache__/
 # Build outputs
 frontend/dist/
 frontend/.vite/
+backend/.aws-sam/
+backend/samconfig.toml
 build/
 dist/
 

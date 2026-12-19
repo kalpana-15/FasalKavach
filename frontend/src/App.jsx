@@ -23,6 +23,7 @@ import {
   UpdateToast,
 } from "./components/PWAChrome";
 import { usePWA } from "./pwa/usePWA";
+import { clearAuthToken, fetchDashboardState } from "./services/api";
 import { normalizePhone10, parseRoute } from "./utils/routing";
 import { stopVoicePlayback } from "./utils/voice";
 
@@ -100,6 +101,28 @@ export default function App() {
   const [leafModalOpen, setLeafModalOpen] = useState(false);
   const [installBannerDismissed, setInstallBannerDismissed] = useState(false);
   const pwa = usePWA();
+
+  const syncFromBackend = useCallback(async () => {
+    const remote = await fetchDashboardState();
+    if (!remote || !Array.isArray(remote.plots) || remote.plots.length === 0) return;
+    setPlots((prev) => {
+      const remoteIds = new Set(remote.plots.map((p) => p.plot_id));
+      const localUnsynced = prev.filter((p) => !remoteIds.has(p.plot_id) && String(p.plot_id).startsWith("plot-local-"));
+      return [...localUnsynced, ...remote.plots];
+    });
+    if (Array.isArray(remote.cluster_offsets) && remote.cluster_offsets.length > 0) {
+      setClusterOffsets(remote.cluster_offsets);
+    }
+    if (Array.isArray(remote.feedback_history)) {
+      setFeedbackHistory(remote.feedback_history);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (pwa.isOnline) {
+      syncFromBackend();
+    }
+  }, [pwa.isOnline, syncFromBackend]);
 
   useEffect(() => {
     try {
@@ -344,6 +367,7 @@ export default function App() {
           onLoginSuccess={(tenPhone) => {
             rememberPhone(tenPhone);
             setFarmerPhone(tenPhone);
+            syncFromBackend();
             navigate(`/f/${tenPhone}`, "farmer-dashboard", { phone: tenPhone });
           }}
           onGoRegister={(prefillPhone) =>
@@ -395,6 +419,7 @@ export default function App() {
           onOpenLeafTriage={() => setLeafModalOpen(true)}
           onFeedbackRecorded={handleFeedbackRecorded}
           onLogout={() => {
+            clearAuthToken();
             setFarmerPhone("");
             navigate("/", "splash", { phone: "" });
           }}
@@ -413,6 +438,7 @@ export default function App() {
           onSarpanchCreated={({ sarpanch, createdPlots }) => {
             addPlotsToState(createdPlots);
             setSarpanchProfile(sarpanch);
+            syncFromBackend();
             navigate("/sarpanch/dashboard", "sarpanch-dashboard");
           }}
           isOnline={pwa.isOnline}
@@ -430,7 +456,10 @@ export default function App() {
           onSelectPlot={setSelectedPlotId}
           onEvaluationComplete={handleEvaluationComplete}
           onPlotCreated={addPlotsToState}
-          onLogout={() => navigate("/", "splash")}
+          onLogout={() => {
+            clearAuthToken();
+            navigate("/", "splash");
+          }}
           isOnline={pwa.isOnline}
         />
       )}
@@ -457,7 +486,10 @@ export default function App() {
             isInstalled={pwa.isInstalled}
             onPromptInstall={pwa.promptInstall}
             showLogout
-            onLogout={() => navigate("/", "splash")}
+            onLogout={() => {
+              clearAuthToken();
+              navigate("/", "splash");
+            }}
           />
           <AdminConsole
             plots={plots}

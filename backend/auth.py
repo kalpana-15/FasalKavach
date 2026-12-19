@@ -17,6 +17,7 @@ import secrets
 import time
 import uuid
 
+from ai_providers import send_telegram_text, send_textbee_sms, send_twilio_sms
 from seed_data import load_local_db, save_local_db
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -103,32 +104,79 @@ def extract_user_from_headers(headers) -> dict:
     return decode_jwt(token)
 
 
+def _hash_otp(phone_number: str, otp: str) -> str:
+    return hmac.new(
+        JWT_SECRET.encode("utf-8"),
+        f"{phone_number}:{otp}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def request_otp(phone_number: str) -> dict:
     norm_phone = normalize_phone(phone_number)
+    otp_fallback_echo = os.getenv("OTP_FALLBACK_ECHO", "false").lower() == "true"
     otp = "123456" if MOCK_AWS else f"{secrets.randbelow(900000) + 100000}"
-    _PENDING_OTPS[norm_phone] = {
-        "otp": otp,
-        "expires_at": time.time() + 300,
-    }
+    expires_at = int(time.time()) + 300
+    delivery_channel = "mock"
+    delivery_error = None
 
-    if not MOCK_AWS:
+    if MOCK_AWS:
+        _PENDING_OTPS[norm_phone] = {
+            "otp": otp,
+            "expires_at": expires_at,
+        }
+    else:
         import boto3
 
-        sns = boto3.client("sns", region_name=AWS_REGION)
-        sns.publish(
-            PhoneNumber=norm_phone,
-            Message=f"FasalKavach login OTP: {otp}. Valid for 5 minutes.",
-            MessageAttributes={
-                "AWS.SNS.SMS.SMSType": {
-                    "DataType": "String",
-                    "StringValue": "Transactional",
-                }
-            },
+        dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+        otp_table = dynamodb.Table("FasalKavach_Otps")
+        otp_table.put_item(
+            Item={
+                "phone_number": norm_phone,
+                "otp_hash": _hash_otp(norm_phone, otp),
+                "expires_at": expires_at,
+                "ttl_epoch": expires_at + 60,
+            }
         )
 
-    resp = {"sent": True, "phone_number": norm_phone, "expires_in_seconds": 300}
-    if MOCK_AWS:
-        resp["dev_otp_hint"] = "123456"
+        otp_msg = f"FasalKavach login OTP for {norm_phone}: {otp}. Valid for 5 minutes."
+        tg_res = send_telegram_text(otp_msg)
+        textbee_res = send_textbee_sms(norm_phone, otp_msg)
+        twilio_res = None if (textbee_res and textbee_res.get("status") == "dispatched_textbee") else send_twilio_sms(norm_phone, otp_msg)
+        if textbee_res and textbee_res.get("status") == "dispatched_textbee":
+            delivery_channel = "textbee_sms"
+        elif twilio_res and twilio_res.get("status") == "dispatched_twilio":
+            delivery_channel = "twilio_sms"
+        elif tg_res and tg_res.get("status") == "dispatched_telegram":
+            delivery_channel = "telegram"
+        else:
+            try:
+                sns = boto3.client("sns", region_name=AWS_REGION)
+                sns.publish(
+                    PhoneNumber=norm_phone,
+                    Message=otp_msg,
+                    MessageAttributes={
+                        "AWS.SNS.SMS.SMSType": {
+                            "DataType": "String",
+                            "StringValue": "Transactional",
+                        }
+                    },
+                )
+                delivery_channel = "aws_sns"
+            except Exception as exc:
+                delivery_channel = "fallback_pending_sms"
+                delivery_error = str(exc)
+
+    resp = {
+        "sent": True,
+        "phone_number": norm_phone,
+        "expires_in_seconds": 300,
+        "delivery_channel": delivery_channel,
+    }
+    if delivery_error:
+        resp["delivery_notice"] = delivery_error
+    if MOCK_AWS or otp_fallback_echo or delivery_channel == "fallback_pending_sms":
+        resp["dev_otp_hint"] = otp if not MOCK_AWS else "123456"
     return resp
 
 
@@ -192,15 +240,25 @@ def verify_otp(phone_number: str, otp: str, name: str = None) -> dict:
     norm_phone = normalize_phone(phone_number)
     otp_clean = str(otp or "").strip()
 
-    pending = _PENDING_OTPS.get(norm_phone)
     if MOCK_AWS:
+        pending = _PENDING_OTPS.get(norm_phone)
         if otp_clean != "123456" and (not pending or pending["otp"] != otp_clean):
             raise PermissionError("Invalid OTP (use 123456 in MOCK_AWS=true mode)")
+        _PENDING_OTPS.pop(norm_phone, None)
     else:
-        if not pending or pending["expires_at"] < time.time() or pending["otp"] != otp_clean:
-            raise PermissionError("Invalid or expired OTP")
+        import boto3
 
-    _PENDING_OTPS.pop(norm_phone, None)
+        dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+        otp_table = dynamodb.Table("FasalKavach_Otps")
+        item = otp_table.get_item(Key={"phone_number": norm_phone}).get("Item")
+        if (
+            not item
+            or int(item.get("expires_at", 0)) < int(time.time())
+            or not hmac.compare_digest(item.get("otp_hash", ""), _hash_otp(norm_phone, otp_clean))
+        ):
+            raise PermissionError("Invalid or expired OTP")
+        otp_table.delete_item(Key={"phone_number": norm_phone})
+
     user = _find_or_create_user(norm_phone, name=name)
     if user.get("status") != "ACTIVE":
         raise PermissionError("Account is not active; contact Admin")
@@ -334,20 +392,36 @@ def assign_sarpanch_role(
         return user_record
 
     import boto3
+    from boto3.dynamodb.conditions import Key
 
     dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
     table = dynamodb.Table("FasalKavach_Users")
+    existing_items = table.query(
+        IndexName="PhoneIndex",
+        KeyConditionExpression=Key("phone_number").eq(norm_phone),
+    ).get("Items", [])
+    existing = existing_items[0] if existing_items else None
     user_record = {
-        "user_id": f"user-sarpanch-{uuid.uuid4().hex[:6]}",
-        "name": name,
+        "user_id": existing["user_id"] if existing else f"user-sarpanch-{uuid.uuid4().hex[:6]}",
+        "name": name or (existing.get("name") if existing else "Sarpanch"),
         "phone_number": norm_phone,
         "role": "SARPANCH",
         "assigned_cluster_ids": list(assigned_cluster_ids),
-        "panchayat_name": panchayat_name,
-        "district": district,
-        "state": state,
+        "panchayat_name": panchayat_name or (existing.get("panchayat_name", "") if existing else ""),
+        "district": district or (existing.get("district", "") if existing else ""),
+        "state": state or (existing.get("state", "Bihar") if existing else "Bihar"),
         "status": "ACTIVE",
-        "created_at": datetime.now(IST).isoformat(timespec="seconds"),
+        "created_at": existing["created_at"] if existing else datetime.now(IST).isoformat(timespec="seconds"),
     }
     table.put_item(Item=user_record)
     return user_record
+
+
+def list_all_users() -> list:
+    if MOCK_AWS:
+        return load_local_db().get("FasalKavach_Users", [])
+
+    import boto3
+
+    dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+    return dynamodb.Table("FasalKavach_Users").scan().get("Items", [])

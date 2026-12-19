@@ -13,6 +13,7 @@ import json
 import os
 import re
 
+from ai_providers import generate_gemini_json
 from send_voice_alert import _synthesize_and_upload_audio
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -104,39 +105,66 @@ def triage_leaf_image(
             "audio": audio_meta,
         }
 
-    import boto3
-
-    client = boto3.client("bedrock-runtime", region_name=AWS_REGION)
     img_format = "png" if "png" in media_type.lower() else "jpeg"
-    raw_b64 = image_base64.split(",")[-1]
-    image_bytes = base64.b64decode(raw_b64)
+    raw_b64 = image_base64.split(",")[-1] if image_base64 else ""
+    image_bytes = base64.b64decode(raw_b64) if raw_b64 else b""
 
-    prompt = (
-        f"You are an Indian plant pathologist inspecting a {crop_type} leaf photo. "
-        "Classify into exactly one of: LATE_BLIGHT, FROST_BURN, or HEALTHY. "
-        "Return ONLY valid JSON with keys: diagnosis, diagnosis_label_hi, "
-        "diagnosis_label_en, confidence_pct (int), severity (LOW|MEDIUM|HIGH), "
+    system_prompt = (
+        "You are an Indian plant pathologist inspecting a crop leaf photo. "
+        "Return ONLY valid JSON with keys: diagnosis (LATE_BLIGHT|FROST_BURN|HEALTHY), "
+        "diagnosis_label_hi, diagnosis_label_en, confidence_pct (int), severity (LOW|MEDIUM|HIGH), "
         "verdict_lines_hi (array of 3 concise Hindi sentences), "
         "polly_script (SSML <speak>...</speak> Hindi audio summary with <break time=\"400ms\"/>)."
     )
-
-    resp = client.converse(
-        modelId=BEDROCK_MODEL_ID,
-        messages=[
-            {
-                "role": "user",
-                "content": [
-                    {"image": {"format": img_format, "source": {"bytes": image_bytes}}},
-                    {"text": prompt},
-                ],
-            }
-        ],
-        inferenceConfig={"maxTokens": 500, "temperature": 0.2},
+    prompt = (
+        f"Inspect this {crop_type} leaf photo (filename hint: {filename or 'none'}, hint: {demo_hint or 'none'}) "
+        "and classify into LATE_BLIGHT, FROST_BURN, or HEALTHY."
     )
 
-    raw_text = resp["output"]["message"]["content"][0]["text"].strip()
-    match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-    parsed = json.loads(match.group(0)) if match else dict(MOCK_VERDICTS["LATE_BLIGHT"])
+    parsed = None
+    model_used = "template_fallback"
+
+    if image_bytes:
+        gemini_res = generate_gemini_json(
+            system_prompt,
+            prompt,
+            image_bytes=image_bytes,
+            image_mime=media_type or "image/jpeg",
+            temperature=0.2,
+        )
+        if gemini_res and gemini_res.get("diagnosis"):
+            parsed = gemini_res
+            model_used = "gemini-2.0-flash"
+
+    if not parsed and image_bytes:
+        try:
+            import boto3
+
+            client = boto3.client("bedrock-runtime", region_name=AWS_REGION)
+            resp = client.converse(
+                modelId=BEDROCK_MODEL_ID,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"image": {"format": img_format, "source": {"bytes": image_bytes}}},
+                            {"text": f"{system_prompt}\n{prompt}"},
+                        ],
+                    }
+                ],
+                inferenceConfig={"maxTokens": 500, "temperature": 0.2},
+            )
+            raw_text = resp["output"]["message"]["content"][0]["text"].strip()
+            match = re.search(r"\{.*\}", raw_text, re.DOTALL)
+            if match:
+                parsed = json.loads(match.group(0))
+                model_used = BEDROCK_MODEL_ID
+        except Exception:
+            parsed = None
+
+    if not parsed:
+        cat = _infer_mock_category(filename, demo_hint)
+        parsed = dict(MOCK_VERDICTS[cat])
 
     diag = parsed.get("diagnosis", "unknown").lower()
     audio_meta = _synthesize_and_upload_audio(
@@ -146,7 +174,7 @@ def triage_leaf_image(
 
     return {
         "crop_type": crop_type,
-        "model_used": BEDROCK_MODEL_ID,
+        "model_used": model_used,
         **parsed,
         "audio": audio_meta,
     }

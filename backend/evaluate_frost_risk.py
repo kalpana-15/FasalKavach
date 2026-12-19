@@ -464,7 +464,7 @@ def evaluate_plot_risk(
     return {
         "plot_id": plot.get("plot_id"),
         "cluster_id": plot.get("cluster_id"),
-        "eval_timestamp": _now_ist().isoformat(timespec="seconds"),
+        "eval_timestamp": _now_ist().isoformat(timespec="milliseconds"),
         "weather_source": weather_source,
         "risk_level": risk_level,
         "raw_t_min": round(raw_t_min, 2),
@@ -542,10 +542,23 @@ def query_plots_by_phone(phone_number: str) -> list:
     return resp.get("Items", [])
 
 
+def _from_ddb_decimals(obj):
+    if isinstance(obj, Decimal):
+        return int(obj) if obj % 1 == 0 else float(obj)
+    if isinstance(obj, dict):
+        return {k: _from_ddb_decimals(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_from_ddb_decimals(v) for v in obj]
+    return obj
+
+
 def _persist_risk_log(evaluation: dict, advisory_result: dict = None) -> None:
     log_entry = dict(evaluation)
     if advisory_result:
-        log_entry["audio_url"] = advisory_result.get("audio", {}).get("audio_url")
+        audio = advisory_result.get("audio") or {}
+        log_entry["audio_url"] = audio.get("audio_url")
+        log_entry["s3_key"] = audio.get("s3_key")
+        log_entry["short_audio_url"] = audio.get("short_audio_url")
         log_entry["sms_dispatched"] = (
             advisory_result.get("sns", {}).get("status") not in ("skipped", "skipped_safe")
         )
@@ -553,7 +566,7 @@ def _persist_risk_log(evaluation: dict, advisory_result: dict = None) -> None:
     if MOCK_AWS:
         db = load_local_db()
         db.setdefault("FasalKavach_RiskLogs", []).append(log_entry)
-        db["FasalKavach_RiskLogs"] = db["FasalKavach_RiskLogs"][-100:]
+        db["FasalKavach_RiskLogs"] = db["FasalKavach_RiskLogs"][-200:]
         save_local_db(db)
         return
 
@@ -562,6 +575,196 @@ def _persist_risk_log(evaluation: dict, advisory_result: dict = None) -> None:
     dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
     table = dynamodb.Table("FasalKavach_RiskLogs")
     table.put_item(Item=_to_ddb_decimals(log_entry))
+
+
+def get_plot_by_id(plot_id: str) -> dict | None:
+    if MOCK_AWS:
+        db = load_local_db()
+        return next((p for p in db.get("FasalKavach_Plots", []) if p.get("plot_id") == plot_id), None)
+
+    import boto3
+
+    dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+    item = dynamodb.Table("FasalKavach_Plots").get_item(Key={"plot_id": plot_id}).get("Item")
+    return _from_ddb_decimals(item) if item else None
+
+
+def load_dashboard_state_for_user(user: dict) -> dict:
+    """
+    Loads plots, cluster offsets, and feedback history (from local_db or DynamoDB),
+    merges each plot's latest RiskLog evaluation, and filters by user role.
+    """
+    from auth import filter_plots_for_user
+
+    if MOCK_AWS:
+        db = load_local_db()
+        all_plots = db.get("FasalKavach_Plots", [])
+        all_offsets = db.get("FasalKavach_ClusterOffsets", [])
+        all_feedback = db.get("FasalKavach_Feedback", [])
+        all_logs = db.get("FasalKavach_RiskLogs", [])
+    else:
+        import boto3
+
+        dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+        all_plots = _from_ddb_decimals(dynamodb.Table("FasalKavach_Plots").scan().get("Items", []))
+        all_offsets = _from_ddb_decimals(dynamodb.Table("FasalKavach_ClusterOffsets").scan().get("Items", []))
+        all_feedback = _from_ddb_decimals(dynamodb.Table("FasalKavach_Feedback").scan().get("Items", []))
+        all_logs = _from_ddb_decimals(dynamodb.Table("FasalKavach_RiskLogs").scan().get("Items", []))
+
+    latest_by_plot = {}
+    for entry in all_logs:
+        pid = entry.get("plot_id")
+        if not pid:
+            continue
+        prev = latest_by_plot.get(pid)
+        if not prev or entry.get("eval_timestamp", "") >= prev.get("eval_timestamp", ""):
+            latest_by_plot[pid] = entry
+
+    enriched_plots = []
+    for plot in filter_plots_for_user(all_plots, user):
+        p_copy = dict(plot)
+        if p_copy.get("plot_id") in latest_by_plot:
+            p_copy["evaluation"] = latest_by_plot[p_copy["plot_id"]]
+        enriched_plots.append(p_copy)
+
+    visible_clusters = {p.get("cluster_id") for p in enriched_plots}
+    role = (user.get("role") or "FARMER").upper()
+    if role == "ADMIN":
+        scoped_offsets = all_offsets
+    elif role == "SARPANCH":
+        allowed = set(user.get("assigned_cluster_ids") or [])
+        scoped_offsets = [c for c in all_offsets if c.get("cluster_id") in allowed]
+    else:
+        scoped_offsets = [c for c in all_offsets if c.get("cluster_id") in visible_clusters]
+
+    visible_plot_ids = {p.get("plot_id") for p in enriched_plots}
+    scoped_feedback = (
+        all_feedback
+        if role == "ADMIN"
+        else [f for f in all_feedback if f.get("plot_id") in visible_plot_ids]
+    )
+    scoped_feedback = sorted(
+        scoped_feedback, key=lambda x: x.get("reported_at", ""), reverse=True
+    )
+    total_savings = sum(int(c.get("estimated_savings_inr", 0)) for c in scoped_offsets)
+
+    return {
+        "role": role,
+        "plots": enriched_plots,
+        "cluster_offsets": scoped_offsets,
+        "feedback_history": scoped_feedback,
+        "total_estimated_savings_inr": total_savings,
+    }
+
+
+def create_plot_record(user: dict, body: dict) -> dict:
+    """
+    Creates a new plot in DynamoDB (or local_db.json), runs baseline risk check,
+    persists baseline evaluation to RiskLogs, and returns `plot` with `evaluation` embedded.
+    """
+    import uuid
+    from auth import authorize_plot_creation
+
+    area_val = float(body.get("area_value", 1.0))
+    area_unit = (body.get("area_unit") or "bigha").lower()
+    area_acres = round(area_val * 0.625, 2) if area_unit == "bigha" else round(area_val, 2)
+    district = body.get("district", "Nalanda")
+    village = body.get("village", "Hilsa")
+    cluster_id = (
+        body.get("cluster_id")
+        or f"{district.lower().replace(' ', '-')}-{village.lower().replace(' ', '-')}"
+    )
+
+    auth_payload = dict(body)
+    if "phone_number" not in auth_payload and body.get("phone"):
+        auth_payload["phone_number"] = body["phone"]
+    auth_meta = authorize_plot_creation(user, auth_payload, cluster_id)
+
+    new_plot = {
+        "plot_id": f"plot-{uuid.uuid4().hex[:6]}",
+        "farmer_name": body["farmer_name"],
+        "phone": auth_meta["phone_number"],
+        "phone_number": auth_meta["phone_number"],
+        "land_name": body.get("land_name", ""),
+        "village": village,
+        "district": district,
+        "state": body.get("state", "Bihar"),
+        "pin_code": body.get("pin_code", "801302"),
+        "cluster_id": cluster_id,
+        "latitude": float(body["latitude"]),
+        "longitude": float(body["longitude"]),
+        "crop_type": body.get("crop_type", "Potato"),
+        "growth_stage": body.get("growth_stage", "Vegetative"),
+        "area_value": area_val,
+        "area_unit": area_unit,
+        "area_acres": area_acres,
+        "dialect": (body.get("dialect") or "hindi").lower(),
+        "access_type": body.get("access_type", "individual"),
+        "city_forecast_temp": 8.0,
+        "registered_by_user_id": auth_meta["registered_by_user_id"],
+        "registered_by_role": auth_meta["registered_by_role"],
+        "registration_mode": auth_meta["registration_mode"],
+        "created_at": _now_ist().isoformat(timespec="seconds"),
+    }
+
+    cluster_delta = 0.0
+    if MOCK_AWS:
+        db = load_local_db()
+        db.setdefault("FasalKavach_Plots", []).append(new_plot)
+        offsets = db.setdefault("FasalKavach_ClusterOffsets", [])
+        existing_cluster = next((c for c in offsets if c["cluster_id"] == cluster_id), None)
+        if existing_cluster:
+            cluster_delta = float(existing_cluster.get("delta_local", 0.0))
+        else:
+            offsets.append(
+                {
+                    "cluster_id": cluster_id,
+                    "district": district,
+                    "block": village,
+                    "delta_local": 0.0,
+                    "consecutive_false_positives": 0,
+                    "total_reports": 0,
+                    "frost_confirmed_count": 0,
+                    "estimated_savings_inr": 0,
+                    "updated_at": _now_ist().isoformat(timespec="seconds"),
+                }
+            )
+        save_local_db(db)
+    else:
+        import boto3
+
+        dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+        dynamodb.Table("FasalKavach_Plots").put_item(Item=_to_ddb_decimals(new_plot))
+        offsets_table = dynamodb.Table("FasalKavach_ClusterOffsets")
+        existing_cluster = offsets_table.get_item(Key={"cluster_id": cluster_id}).get("Item")
+        if existing_cluster:
+            cluster_delta = float(existing_cluster.get("delta_local", 0.0))
+        else:
+            offsets_table.put_item(
+                Item=_to_ddb_decimals(
+                    {
+                        "cluster_id": cluster_id,
+                        "district": district,
+                        "block": village,
+                        "delta_local": 0.0,
+                        "consecutive_false_positives": 0,
+                        "total_reports": 0,
+                        "frost_confirmed_count": 0,
+                        "estimated_savings_inr": 0,
+                        "updated_at": _now_ist().isoformat(timespec="seconds"),
+                    }
+                )
+            )
+
+    baseline_eval = evaluate_plot_risk(new_plot, delta_local=cluster_delta)
+    advisory = generate_and_dispatch_alert(new_plot, baseline_eval, dispatch_sms=False)
+    _persist_risk_log(baseline_eval, advisory)
+
+    return {
+        "plot": {**new_plot, "evaluation": baseline_eval},
+        "evaluation": baseline_eval,
+        "advisory_dispatch": advisory,
+    }
 
 
 def _load_plots_and_offsets() -> tuple:
@@ -577,8 +780,8 @@ def _load_plots_and_offsets() -> tuple:
     import boto3
 
     dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
-    plots = dynamodb.Table("FasalKavach_Plots").scan().get("Items", [])
-    offsets_raw = dynamodb.Table("FasalKavach_ClusterOffsets").scan().get("Items", [])
+    plots = _from_ddb_decimals(dynamodb.Table("FasalKavach_Plots").scan().get("Items", []))
+    offsets_raw = _from_ddb_decimals(dynamodb.Table("FasalKavach_ClusterOffsets").scan().get("Items", []))
     offsets = {c["cluster_id"]: float(c.get("delta_local", 0.0)) for c in offsets_raw}
     return plots, offsets
 
@@ -625,6 +828,69 @@ def run_scheduled_4pm_batch(dispatch_sms: bool = True, weather_fetcher=None) -> 
         "alerts_generated": len(alerts),
         "household_digests": household_digests,
         "evaluations": [item["evaluation"] for item in evaluated_items],
+    }
+
+
+def evaluate_and_dispatch_for_api(user: dict, body: dict) -> dict:
+    """
+    Shared handler for POST /api/evaluate (used by both local_server and AWS Lambda api_handler).
+    Enforces caller access, evaluates plot risk, generates Bedrock/Polly/S3/SNS alert,
+    computes household digest if multiple plots share the phone, and persists RiskLogs.
+    """
+    from auth import can_access_plot
+
+    plots, offsets = _load_plots_and_offsets()
+    plot_id = body.get("plot_id")
+    plot = body.get("plot") or next((p for p in plots if p.get("plot_id") == plot_id), None)
+    if not plot:
+        if plots:
+            plot = plots[0]
+        else:
+            raise ValueError("No plot supplied or registered")
+
+    if not can_access_plot(user, plot):
+        raise PermissionError("You do not have access to evaluate this plot")
+
+    delta_local = float(body.get("delta_local", offsets.get(plot.get("cluster_id", ""), 0.0)))
+    sim_override = body.get("simulator_override")
+    dispatch_sms = bool(body.get("dispatch_sms", True))
+
+    ev = evaluate_plot_risk(plot, delta_local=delta_local, simulator_override=sim_override)
+    advisory = generate_and_dispatch_alert(
+        plot,
+        ev,
+        dispatch_sms=dispatch_sms,
+        silent_safe=bool(body.get("silent_safe", True)),
+    )
+    _persist_risk_log(ev, advisory)
+
+    target_phone = plot.get("phone") or plot.get("phone_number")
+    siblings = [
+        p
+        for p in plots
+        if target_phone and (p.get("phone") or p.get("phone_number")) == target_phone
+    ]
+    household_digest = None
+    if len(siblings) > 1:
+        grouped_items = []
+        for sib in siblings:
+            sib_ev = (
+                ev
+                if sib.get("plot_id") == plot.get("plot_id")
+                else evaluate_plot_risk(
+                    sib,
+                    delta_local=offsets.get(sib.get("cluster_id", ""), 0.0),
+                    simulator_override=sim_override,
+                )
+            )
+            grouped_items.append({"plot": sib, "evaluation": sib_ev})
+        digests = group_alerts_by_phone(grouped_items, dispatch_sms=dispatch_sms)
+        household_digest = digests[0] if digests else None
+
+    return {
+        "evaluation": ev,
+        "advisory_dispatch": advisory,
+        "household_digest": household_digest,
     }
 
 

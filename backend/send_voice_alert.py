@@ -17,15 +17,26 @@ import os
 import re
 from urllib.parse import quote
 
+from ai_providers import (
+    generate_gemini_json,
+    send_telegram_audio,
+    send_telegram_text,
+    send_textbee_sms,
+    send_twilio_sms,
+    synthesize_gtts_mp3,
+)
+
 IST = timezone(timedelta(hours=5, minutes=30))
 
 MOCK_AWS = os.getenv("MOCK_AWS", "true").lower() == "true"
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 S3_VOICE_BUCKET = os.getenv("S3_VOICE_BUCKET", "fasalkavach-voice-advisories")
 BEDROCK_MODEL_ID = os.getenv("BEDROCK_MODEL_ID", "apac.amazon.nova-lite-v1:0")
+PUBLIC_AUDIO_BASE_URL = os.getenv("PUBLIC_AUDIO_BASE_URL", "https://fasalkavach.in").rstrip("/")
 
 # In-memory composite cache for warm Lambda containers & local runs
 _ADVISORY_CACHE: dict[str, dict] = {}
+_AUDIO_BYTES_CACHE: dict[str, bytes] = {}
 
 CROP_HI = {
     "Potato": "आलू",
@@ -204,17 +215,16 @@ def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
 
 def _invoke_bedrock_dual_advisory(plot: dict, evaluation: dict) -> dict:
     """
-    Calls Amazon Bedrock Converse API in ap-south-1 and requests strict JSON
-    containing both display_text (natural regional dialect) and polly_script
-    (normalized phonetic Devanagari with <break time="400ms"/> SSML).
-    Uses a friendly village greeting so cached cluster audio fits all matching plots.
+    Generates strict JSON containing both display_text (natural regional dialect)
+    and polly_script (normalized phonetic Devanagari with <break time="400ms"/> SSML).
+    Path B priority when MOCK_AWS=false:
+      1. Google Gemini API (if GEMINI_API_KEY is set)
+      2. Amazon Bedrock Converse API
+      3. Graceful deterministic template fallback (never fails on AWS Free Plan)
     """
     if MOCK_AWS:
         return _build_mock_dual_advisory(plot, evaluation)
 
-    import boto3
-
-    client = boto3.client("bedrock-runtime", region_name=AWS_REGION)
     dialect = (plot.get("dialect") or "hindi").lower()
     crop = plot.get("crop_type", "Potato")
     stage = plot.get("growth_stage", "Tuber/Pod")
@@ -230,7 +240,7 @@ def _invoke_bedrock_dual_advisory(plot: dict, evaluation: dict) -> dict:
         "1) 'display_text': 3 short, empathetic sentences in the requested dialect "
         "(hindi, bhojpuri, maithili, or english) tailored to crop and stage. "
         "2) 'polly_script': Valid SSML wrapped in <speak>...</speak> written in normalized "
-        "phonetic Devanagari optimized for Amazon Polly Neural voice Kajal (hi-IN), "
+        "phonetic Devanagari optimized for Hindi neural TTS, "
         "inserting <break time=\"400ms\"/> right before the concrete farmer action step. "
         "If rain_guardrail is True, advise drainage and warn AGAINST irrigation."
     )
@@ -244,30 +254,50 @@ def _invoke_bedrock_dual_advisory(plot: dict, evaluation: dict) -> dict:
         f"ConsecutiveFogHours: {evaluation.get('consecutive_fog_hours')}."
     )
 
-    response = client.converse(
-        modelId=BEDROCK_MODEL_ID,
-        system=[{"text": system_prompt}],
-        messages=[{"role": "user", "content": [{"text": user_prompt}]}],
-        inferenceConfig={"maxTokens": 450, "temperature": 0.3},
-    )
-
-    raw_text = response["output"]["message"]["content"][0]["text"].strip()
-    match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-    if match:
-        parsed = json.loads(match.group(0))
+    gemini_parsed = generate_gemini_json(system_prompt, user_prompt, temperature=0.3)
+    if gemini_parsed and gemini_parsed.get("display_text"):
+        polly_ssml = gemini_parsed.get("polly_script") or f"<speak>{gemini_parsed['display_text']}</speak>"
         return {
-            "display_text": parsed.get("display_text", ""),
-            "polly_script": parsed.get("polly_script", ""),
-            "polly_plain_text": _strip_ssml(parsed.get("polly_script", "")),
+            "display_text": gemini_parsed["display_text"].strip(),
+            "polly_script": polly_ssml.strip(),
+            "polly_plain_text": _strip_ssml(polly_ssml),
             "dialect": dialect,
+            "ai_provider": "gemini",
         }
-    return _build_mock_dual_advisory(plot, evaluation)
+
+    try:
+        import boto3
+
+        client = boto3.client("bedrock-runtime", region_name=AWS_REGION)
+        response = client.converse(
+            modelId=BEDROCK_MODEL_ID,
+            system=[{"text": system_prompt}],
+            messages=[{"role": "user", "content": [{"text": user_prompt}]}],
+            inferenceConfig={"maxTokens": 450, "temperature": 0.3},
+        )
+        raw_text = response["output"]["message"]["content"][0]["text"].strip()
+        match = re.search(r"\{.*\}", raw_text, re.DOTALL)
+        if match:
+            parsed = json.loads(match.group(0))
+            return {
+                "display_text": parsed.get("display_text", ""),
+                "polly_script": parsed.get("polly_script", ""),
+                "polly_plain_text": _strip_ssml(parsed.get("polly_script", "")),
+                "dialect": dialect,
+                "ai_provider": "bedrock",
+            }
+    except Exception:
+        pass
+
+    fallback = _build_mock_dual_advisory(plot, evaluation)
+    fallback["ai_provider"] = "template_fallback"
+    return fallback
 
 
 def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
     """
-    Synthesizes MP3 using Amazon Polly Kajal (hi-IN Neural, 22.05kHz) and stores
-    in s3://fasalkavach-voice-advisories/{s3_key}.
+    Synthesizes MP3 using Amazon Polly Kajal (hi-IN Neural) or falls back to gTTS
+    (when Polly is restricted on AWS Free Plan) and uploads real MP3 bytes to S3.
     """
     s3_url = f"https://{S3_VOICE_BUCKET}.s3.{AWS_REGION}.amazonaws.com/{s3_key}"
 
@@ -285,20 +315,40 @@ def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
 
     import boto3
 
-    polly = boto3.client("polly", region_name=AWS_REGION)
+    audio_bytes = None
+    voice_id = "Kajal"
+    engine = "neural"
+
+    try:
+        polly = boto3.client("polly", region_name=AWS_REGION)
+        polly_resp = polly.synthesize_speech(
+            Engine="neural",
+            LanguageCode="hi-IN",
+            VoiceId="Kajal",
+            OutputFormat="mp3",
+            SampleRate="22050",
+            TextType="ssml",
+            Text=polly_script,
+        )
+        audio_bytes = polly_resp["AudioStream"].read()
+    except Exception:
+        audio_bytes = synthesize_gtts_mp3(_strip_ssml(polly_script), lang="hi")
+        voice_id = "gTTS-hi-IN"
+        engine = "gtts"
+
+    if not audio_bytes:
+        return {
+            "s3_bucket": S3_VOICE_BUCKET,
+            "s3_key": s3_key,
+            "audio_url": s3_url,
+            "voice_id": "browser_speech_fallback",
+            "language_code": "hi-IN",
+            "engine": "client_tts",
+            "mock_audio": True,
+        }
+
+    _AUDIO_BYTES_CACHE[s3_key] = audio_bytes
     s3 = boto3.client("s3", region_name=AWS_REGION)
-
-    polly_resp = polly.synthesize_speech(
-        Engine="neural",
-        LanguageCode="hi-IN",
-        VoiceId="Kajal",
-        OutputFormat="mp3",
-        SampleRate="22050",
-        TextType="ssml",
-        Text=polly_script,
-    )
-    audio_bytes = polly_resp["AudioStream"].read()
-
     s3.put_object(
         Bucket=S3_VOICE_BUCKET,
         Key=s3_key,
@@ -316,9 +366,9 @@ def _synthesize_and_upload_audio(s3_key: str, polly_script: str) -> dict:
         "s3_bucket": S3_VOICE_BUCKET,
         "s3_key": s3_key,
         "audio_url": presigned_url,
-        "voice_id": "Kajal",
+        "voice_id": voice_id,
         "language_code": "hi-IN",
-        "engine": "neural",
+        "engine": engine,
         "sample_rate": "22050",
         "mock_audio": False,
     }
@@ -333,7 +383,7 @@ def _get_or_generate_cached_advisory(plot: dict, evaluation: dict, eval_date: st
     cache_key = build_composite_cache_key(plot, evaluation, eval_date=eval_date)
     s3_key = _cache_s3_key(cache_key)
     plot_id = plot.get("plot_id", "plot-demo")
-    short_audio_url = f"https://fasalkavach.in/a/{plot_id}"
+    short_audio_url = f"{PUBLIC_AUDIO_BASE_URL}/a/{plot_id}"
 
     if cache_key in _ADVISORY_CACHE:
         cached = _ADVISORY_CACHE[cache_key]
@@ -458,7 +508,7 @@ def build_sms_payload(plot: dict, evaluation: dict, short_audio_url: str) -> dic
     }
 
 
-def _dispatch_sns(phone_number: str, message: str) -> dict:
+def _dispatch_sns(phone_number: str, message: str, s3_key: str = None) -> dict:
     if MOCK_AWS:
         return {
             "status": "mock_dispatched",
@@ -467,29 +517,59 @@ def _dispatch_sns(phone_number: str, message: str) -> dict:
             "sms_type": "Transactional",
         }
 
-    import boto3
+    tg_res = send_telegram_text(message)
+    if s3_key and s3_key in _AUDIO_BYTES_CACHE:
+        send_telegram_audio(_AUDIO_BYTES_CACHE[s3_key], caption=message)
 
-    sns = boto3.client("sns", region_name=AWS_REGION)
-    resp = sns.publish(
-        PhoneNumber=phone_number,
-        Message=message,
-        MessageAttributes={
-            "AWS.SNS.SMS.SMSType": {
-                "DataType": "String",
-                "StringValue": "Transactional",
+    textbee_res = send_textbee_sms(phone_number, message)
+    if textbee_res and textbee_res.get("status") == "dispatched_textbee":
+        if tg_res:
+            textbee_res["telegram"] = tg_res
+        return textbee_res
+
+    twilio_res = send_twilio_sms(phone_number, message)
+    if twilio_res and twilio_res.get("status") == "dispatched_twilio":
+        if tg_res:
+            twilio_res["telegram"] = tg_res
+        return twilio_res
+
+    try:
+        import boto3
+
+        sns = boto3.client("sns", region_name=AWS_REGION)
+        resp = sns.publish(
+            PhoneNumber=phone_number,
+            Message=message,
+            MessageAttributes={
+                "AWS.SNS.SMS.SMSType": {
+                    "DataType": "String",
+                    "StringValue": "Transactional",
+                },
+                "AWS.SNS.SMS.SenderID": {
+                    "DataType": "String",
+                    "StringValue": "FASALKVC",
+                },
             },
-            "AWS.SNS.SMS.SenderID": {
-                "DataType": "String",
-                "StringValue": "FASALKVC",
-            },
-        },
-    )
-    return {
-        "status": "dispatched",
-        "phone_number": phone_number,
-        "message_id": resp.get("MessageId"),
-        "sms_type": "Transactional",
-    }
+        )
+        out = {
+            "status": "dispatched",
+            "phone_number": phone_number,
+            "message_id": resp.get("MessageId"),
+            "sms_type": "Transactional",
+        }
+        if tg_res:
+            out["telegram"] = tg_res
+        return out
+    except Exception as exc:
+        return {
+            "status": "dispatched_telegram_only" if (tg_res and tg_res.get("status") == "dispatched_telegram") else "sms_skipped_free_plan",
+            "phone_number": phone_number,
+            "sms_type": "Transactional",
+            "telegram": tg_res,
+            "textbee": textbee_res,
+            "twilio": twilio_res,
+            "sns_notice": str(exc),
+        }
 
 
 def generate_and_dispatch_alert(
@@ -521,12 +601,12 @@ def generate_and_dispatch_alert(
     )
 
     short_url = audio_meta.get(
-        "short_audio_url", f"https://fasalkavach.in/a/{plot.get('plot_id', 'plot-demo')}"
+        "short_audio_url", f"{PUBLIC_AUDIO_BASE_URL}/a/{plot.get('plot_id', 'plot-demo')}"
     )
     sms_payload = build_sms_payload(plot, evaluation, short_url)
     phone = plot.get("phone") or plot.get("phone_number") or "+919835011201"
     sns_result = (
-        _dispatch_sns(phone, sms_payload["primary_sms"])
+        _dispatch_sns(phone, sms_payload["primary_sms"], s3_key=audio_meta.get("s3_key"))
         if dispatch_sms
         else {"status": "skipped"}
     )
@@ -587,6 +667,64 @@ def dispatch_consolidated_household_digest(phone_number: str, items: list, dispa
         "consolidated_sms_en": digest_en,
         "whatsapp_broadcast_url": f"https://wa.me/?text={quote(digest_hi)}",
         "sns": sns_res,
+    }
+
+
+def resolve_short_audio_url(plot_id: str) -> dict:
+    """
+    Resolves `/a/{plot_id}` into a playable S3 pre-signed MP3 URL (or mock URL in MOCK_AWS=true).
+    Looks up the latest RiskLogs entry for `plot_id` to find its `s3_key`.
+    """
+    eval_date = _now_ist().strftime("%Y-%m-%d")
+    s3_key = f"advisories/{plot_id}/{eval_date}.mp3"
+
+    if MOCK_AWS:
+        from seed_data import load_local_db
+
+        logs = [
+            entry
+            for entry in load_local_db().get("FasalKavach_RiskLogs", [])
+            if entry.get("plot_id") == plot_id and (entry.get("s3_key") or entry.get("audio_url"))
+        ]
+        if logs:
+            latest = max(logs, key=lambda r: r.get("eval_timestamp", ""))
+            s3_key = latest.get("s3_key") or s3_key
+            audio_url = latest.get("audio_url") or f"https://{S3_VOICE_BUCKET}.s3.{AWS_REGION}.amazonaws.com/{s3_key}"
+        else:
+            audio_url = f"https://{S3_VOICE_BUCKET}.s3.{AWS_REGION}.amazonaws.com/{s3_key}"
+        return {
+            "plot_id": plot_id,
+            "s3_key": s3_key,
+            "audio_url": audio_url,
+            "mock_audio": True,
+        }
+
+    import boto3
+    from boto3.dynamodb.conditions import Key
+
+    dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+    risk_table = dynamodb.Table("FasalKavach_RiskLogs")
+    resp = risk_table.query(
+        KeyConditionExpression=Key("plot_id").eq(plot_id),
+        ScanIndexForward=False,
+        Limit=5,
+    )
+    items = resp.get("Items", [])
+    matched = next((it for it in items if it.get("s3_key")), None)
+    if matched:
+        s3_key = matched["s3_key"]
+
+    s3 = boto3.client("s3", region_name=AWS_REGION)
+    presigned = s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": S3_VOICE_BUCKET, "Key": s3_key},
+        ExpiresIn=86400,
+    )
+    return {
+        "plot_id": plot_id,
+        "s3_key": s3_key,
+        "audio_url": presigned,
+        "mock_audio": False,
     }
 
 

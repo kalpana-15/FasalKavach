@@ -140,6 +140,40 @@
         "status": "ACTIVE",
         "created_at": "2026-12-09T09:00:00+05:30"
       }
+    },
+    {
+      "TableName": "FasalKavach_Otps",
+      "BillingMode": "PAY_PER_REQUEST",
+      "AttributeDefinitions": [
+        { "AttributeName": "phone_number", "AttributeType": "S" }
+      ],
+      "KeySchema": [
+        { "AttributeName": "phone_number", "KeyType": "HASH" }
+      ],
+      "TimeToLiveSpecification": {
+        "AttributeName": "ttl_epoch",
+        "Enabled": true
+      }
+    },
+    {
+      "TableName": "FasalKavach_Feedback",
+      "BillingMode": "PAY_PER_REQUEST",
+      "AttributeDefinitions": [
+        { "AttributeName": "feedback_id", "AttributeType": "S" },
+        { "AttributeName": "plot_id", "AttributeType": "S" }
+      ],
+      "KeySchema": [
+        { "AttributeName": "feedback_id", "KeyType": "HASH" }
+      ],
+      "GlobalSecondaryIndexes": [
+        {
+          "IndexName": "PlotFeedbackIndex",
+          "KeySchema": [
+            { "AttributeName": "plot_id", "KeyType": "HASH" }
+          ],
+          "Projection": { "ProjectionType": "ALL" }
+        }
+      ]
     }
   ]
 }

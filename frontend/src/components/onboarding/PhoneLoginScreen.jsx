@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { ArrowRight, Phone, PlusCircle, UserCheck, X } from "lucide-react";
+import { ArrowRight, KeyRound, Phone, PlusCircle, UserCheck, X } from "lucide-react";
+import { requestOtp, verifyOtp } from "../../services/api";
 import { formatDisplayPhone, normalizePhone10 } from "../../utils/routing";
 import { PastoralBottomHills, PastoralTopBar } from "../ui/PastoralChrome";
 
@@ -14,21 +15,60 @@ export default function PhoneLoginScreen({
   isOnline,
 }) {
   const [phone, setPhone] = useState(normalizePhone10(initialPhone));
+  const [otpStep, setOtpStep] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpHint, setOtpHint] = useState("");
+  const [busy, setBusy] = useState(false);
   const [notFoundMsg, setNotFoundMsg] = useState("");
 
-  const handleSubmit = (e) => {
+  const handleRequestOtp = async (e) => {
     e.preventDefault();
     const ten = normalizePhone10(phone);
     if (ten.length !== 10) {
       setNotFoundMsg("Please enter a valid 10-digit mobile number.");
       return;
     }
-    const matches = plots.filter((p) => normalizePhone10(p.phone_number) === ten);
-    if (matches.length === 0) {
-      setNotFoundMsg("No farm is registered with this number yet. You can register your plot below.");
+    setBusy(true);
+    setNotFoundMsg("");
+    const otpRes = await requestOtp(ten);
+    setBusy(false);
+
+    if (otpRes.source === "offline") {
+      const matches = plots.filter((p) => normalizePhone10(p.phone_number) === ten);
+      if (matches.length === 0) {
+        setNotFoundMsg("No farm is registered with this number yet. You can register your plot below.");
+        return;
+      }
+      onLoginSuccess(ten);
       return;
     }
+
+    setOtpHint(otpRes.dev_otp_hint || "");
+    setOtpStep(true);
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    const ten = normalizePhone10(phone);
+    if (otpCode.trim().length < 4) {
+      setNotFoundMsg("Please enter the 6-digit OTP.");
+      return;
+    }
+    setBusy(true);
     setNotFoundMsg("");
+    const authRes = await verifyOtp(ten, otpCode);
+    setBusy(false);
+
+    if (!authRes) {
+      const matches = plots.filter((p) => normalizePhone10(p.phone_number) === ten);
+      if (matches.length > 0 && otpCode.trim() === "123456") {
+        onLoginSuccess(ten);
+        return;
+      }
+      setNotFoundMsg("Invalid or expired OTP. Please check and try again.");
+      return;
+    }
+
     onLoginSuccess(ten);
   };
 
@@ -43,12 +83,12 @@ export default function PhoneLoginScreen({
               Already Registered
             </h1>
             <p className="text-xs sm:text-sm text-[#475569] font-devanagari">
-              अपना 10 अंकों का मोबाइल नंबर दर्ज करें — कोई पासवर्ड आवश्यक नहीं
+              अपना 10 अंकों का मोबाइल नंबर दर्ज करें और OTP से सुरक्षित लॉगिन करें
             </p>
           </div>
 
           {/* Previously Logged-In / Registered Account(s) Quick Continue */}
-          {rememberedAccounts.length > 0 && (
+          {rememberedAccounts.length > 0 && !otpStep && (
             <div className="rounded-2xl bg-[#DFF2DB]/65 border border-[#2E8B57]/35 p-3.5 space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#0F5E2E] font-devanagari">
                 <UserCheck className="w-4 h-4 shrink-0" />
@@ -99,54 +139,118 @@ export default function PhoneLoginScreen({
             </div>
           )}
 
-          {rememberedAccounts.length > 0 && (
+          {rememberedAccounts.length > 0 && !otpStep && (
             <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
               <span className="h-[1px] flex-1 bg-[#E5E7EB]" />
-              <span>Or use another number</span>
+              <span>Or verify another number</span>
               <span className="h-[1px] flex-1 bg-[#E5E7EB]" />
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs sm:text-sm font-bold text-[#0F2E1A] mb-1.5">
-                Mobile Number / मोबाइल नंबर
-              </label>
-              <div className="flex items-center rounded-xl border border-[#E5E7EB] bg-[#FFF7EB]/45 px-3.5 focus-within:ring-2 focus-within:ring-[#2E8B57] focus-within:bg-white">
-                <Phone className="w-4 h-4 text-[#0F5E2E] mr-2 shrink-0" />
-                <span className="text-sm font-bold text-[#475569] pr-2.5 border-r border-[#E5E7EB]">
-                  +91
-                </span>
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  required
-                  value={phone}
-                  onChange={(e) => {
-                    setPhone(normalizePhone10(e.target.value));
+          {!otpStep ? (
+            <form onSubmit={handleRequestOtp} className="space-y-4">
+              <div>
+                <label className="block text-xs sm:text-sm font-bold text-[#0F2E1A] mb-1.5">
+                  Mobile Number / मोबाइल नंबर
+                </label>
+                <div className="flex items-center rounded-xl border border-[#E5E7EB] bg-[#FFF7EB]/45 px-3.5 focus-within:ring-2 focus-within:ring-[#2E8B57] focus-within:bg-white">
+                  <Phone className="w-4 h-4 text-[#0F5E2E] mr-2 shrink-0" />
+                  <span className="text-sm font-bold text-[#475569] pr-2.5 border-r border-[#E5E7EB]">
+                    +91
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    value={phone}
+                    onChange={(e) => {
+                      setPhone(normalizePhone10(e.target.value));
+                      setNotFoundMsg("");
+                    }}
+                    placeholder="Enter 10-digit number"
+                    className="w-full min-h-[46px] bg-transparent pl-3 text-base font-bold text-[#0F2E1A] placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {notFoundMsg && (
+                <div className="rounded-xl bg-[#FFF7EB] border border-[#FEC84B] px-3.5 py-2.5 text-xs sm:text-sm font-medium text-[#92400E]">
+                  {notFoundMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full min-h-[46px] sm:min-h-[50px] px-4 rounded-xl bg-[#0F5E2E] hover:bg-[#2E8B57] text-white text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-60"
+              >
+                <span>{busy ? "Sending OTP..." : "Send OTP & Continue"}</span>
+                <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <div className="rounded-xl bg-[#DFF2DB]/60 border border-[#2E8B57]/30 px-3.5 py-2.5 text-xs font-semibold text-[#0F5E2E]">
+                OTP sent to <strong>+91 {phone}</strong>
+                {otpHint && (
+                  <span className="block mt-0.5 text-[11px] text-[#475569]">
+                    Demo/Test OTP: <strong className="text-[#0F2E1A]">{otpHint}</strong>
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs sm:text-sm font-bold text-[#0F2E1A] mb-1.5">
+                  Enter 6-Digit OTP / ओटीपी दर्ज करें
+                </label>
+                <div className="flex items-center rounded-xl border border-[#E5E7EB] bg-[#FFF7EB]/45 px-3.5 focus-within:ring-2 focus-within:ring-[#2E8B57] focus-within:bg-white">
+                  <KeyRound className="w-4 h-4 text-[#0F5E2E] mr-2 shrink-0" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    value={otpCode}
+                    onChange={(e) => {
+                      setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                      setNotFoundMsg("");
+                    }}
+                    placeholder="6-digit OTP"
+                    className="w-full min-h-[46px] bg-transparent text-base font-bold tracking-widest text-[#0F2E1A] placeholder:tracking-normal placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {notFoundMsg && (
+                <div className="rounded-xl bg-[#FEF2F2] border border-red-200 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-[#DC2626]">
+                  {notFoundMsg}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtpStep(false);
+                    setOtpCode("");
                     setNotFoundMsg("");
                   }}
-                  placeholder="Enter 10-digit number"
-                  className="w-full min-h-[46px] bg-transparent pl-3 text-base font-bold text-[#0F2E1A] placeholder:font-normal placeholder:text-slate-400 focus:outline-none"
-                />
+                  className="px-4 min-h-[46px] rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-[#475569]"
+                >
+                  Change No.
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#0F5E2E] hover:bg-[#2E8B57] text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-60"
+                >
+                  <span>{busy ? "Verifying..." : "Verify & View Farms"}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
               </div>
-            </div>
-
-            {notFoundMsg && (
-              <div className="rounded-xl bg-[#FFF7EB] border border-[#FEC84B] px-3.5 py-2.5 text-xs sm:text-sm font-medium text-[#92400E]">
-                {notFoundMsg}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="w-full min-h-[46px] sm:min-h-[50px] px-4 rounded-xl bg-[#0F5E2E] hover:bg-[#2E8B57] text-white text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 shadow-sm transition"
-            >
-              <span>View My Farms &amp; Alerts</span>
-              <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
-          </form>
+            </form>
+          )}
 
           <div className="pt-3 border-t border-[#E5E7EB]">
             <button

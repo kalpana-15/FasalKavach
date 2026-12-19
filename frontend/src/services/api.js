@@ -17,6 +17,30 @@ const CROP_VALUE_PER_ACRE_INR = {
 };
 
 const OFFLINE_ADVISORY_CACHE_KEY = "fasalkavach_offline_advisories_v1";
+const AUTH_TOKEN_KEY = "fasalkavach_auth_token_v1";
+
+export function getAuthToken() {
+  if (typeof localStorage === "undefined") return "";
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAuthToken(token) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthToken() {
+  setAuthToken("");
+}
 
 export function saveOfflineAdvisoryCache(plotId, evaluation, advisoryBundle) {
   if (!plotId || typeof localStorage === "undefined") return;
@@ -59,11 +83,14 @@ async function tryFetchBackend(path, options = {}) {
   if (base === null) return null;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1800);
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const token = getAuthToken();
+    const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
     const res = await fetch(`${base}${path}`, {
       ...options,
       headers: {
         "Content-Type": "application/json",
+        ...authHeaders,
         ...(options.headers || {}),
       },
       signal: controller.signal,
@@ -74,6 +101,45 @@ async function tryFetchBackend(path, options = {}) {
   } catch {
     return null;
   }
+}
+
+export async function requestOtp(phoneNumber) {
+  const cleanDigits = String(phoneNumber || "").replace(/\D/g, "");
+  const e164 = cleanDigits.length === 10 ? `+91${cleanDigits}` : `+${cleanDigits}`;
+  const remote = await tryFetchBackend("/api/auth/request-otp", {
+    method: "POST",
+    body: JSON.stringify({ phone_number: e164 }),
+  });
+  if (remote?.sent) return { ...remote, source: "backend" };
+  return {
+    sent: true,
+    phone_number: e164,
+    dev_otp_hint: "123456",
+    delivery_channel: "offline_demo",
+    source: "offline",
+  };
+}
+
+export async function verifyOtp(phoneNumber, otp, name = "") {
+  const cleanDigits = String(phoneNumber || "").replace(/\D/g, "");
+  const e164 = cleanDigits.length === 10 ? `+91${cleanDigits}` : `+${cleanDigits}`;
+  const remote = await tryFetchBackend("/api/auth/verify-otp", {
+    method: "POST",
+    body: JSON.stringify({ phone_number: e164, otp: String(otp || "").trim(), name }),
+  });
+  if (remote?.token) {
+    setAuthToken(remote.token);
+    return { ...remote, source: "backend" };
+  }
+  return null;
+}
+
+export async function fetchDashboardState() {
+  const remote = await tryFetchBackend("/api/plots", { method: "GET" });
+  if (remote && Array.isArray(remote.plots)) {
+    return remote;
+  }
+  return null;
 }
 
 export async function lookupPinCode(pin) {

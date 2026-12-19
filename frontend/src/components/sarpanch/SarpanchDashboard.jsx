@@ -89,6 +89,7 @@ export default function SarpanchDashboard({
   const [searchQuery, setSearchQuery] = useState("");
   const [quickFarmer, setQuickFarmer] = useState({
     farmer_name: "",
+    phone_number: "",
     land_name: "",
     crop_type: "Potato",
     growth_stage: "Tuber/Pod",
@@ -109,20 +110,34 @@ export default function SarpanchDashboard({
   const [summarySentMsg, setSummarySentMsg] = useState("");
   const [broadcastSentMsg, setBroadcastSentMsg] = useState("");
 
-  const selectedPlot = plots.find((p) => p.plot_id === selectedPlotId) || plots[0];
+  const scopedPlots = useMemo(() => {
+    if (!sarpanchProfile?.district && !sarpanchProfile?.village) return plots;
+    const targetCluster = sarpanchProfile.district && sarpanchProfile.village
+      ? `${sarpanchProfile.district.toLowerCase().replace(/\s+/g, "-")}-${sarpanchProfile.village.toLowerCase().replace(/\s+/g, "-")}`
+      : "";
+    const matched = plots.filter(
+      (p) =>
+        (targetCluster && p.cluster_id === targetCluster) ||
+        (sarpanchProfile.district &&
+          p.district?.toLowerCase() === sarpanchProfile.district.toLowerCase())
+    );
+    return matched.length > 0 ? matched : plots;
+  }, [plots, sarpanchProfile]);
+
+  const selectedPlot = scopedPlots.find((p) => p.plot_id === selectedPlotId) || scopedPlots[0];
   const selectedEv = selectedPlot?.evaluation || {};
   const selectedRisk = RISK_STYLE[selectedEv.risk_level || "SAFE"] || RISK_STYLE.SAFE;
 
-  const activeAlertsCount = plots.filter(
+  const activeAlertsCount = scopedPlots.filter(
     (p) => p.evaluation?.risk_level && p.evaluation.risk_level !== "SAFE"
   ).length;
-  const frostCount = plots.filter((p) => p.evaluation?.risk_level === "CRITICAL_FROST").length;
-  const blightCount = plots.filter((p) => p.evaluation?.risk_level === "BLIGHT_WATCH").length;
-  const safeCount = plots.filter((p) => (p.evaluation?.risk_level || "SAFE") === "SAFE").length;
+  const frostCount = scopedPlots.filter((p) => p.evaluation?.risk_level === "CRITICAL_FROST").length;
+  const blightCount = scopedPlots.filter((p) => p.evaluation?.risk_level === "BLIGHT_WATCH").length;
+  const safeCount = scopedPlots.filter((p) => (p.evaluation?.risk_level || "SAFE") === "SAFE").length;
 
   const consolidatedPhonesCount = useMemo(() => {
-    return new Set(plots.map((p) => normalizePhone10(p.phone_number) || p.phone_number)).size;
-  }, [plots]);
+    return new Set(scopedPlots.map((p) => normalizePhone10(p.phone_number) || p.phone_number)).size;
+  }, [scopedPlots]);
 
   const totalSavingsInr = clusterOffsets.reduce(
     (sum, c) => sum + Number(c.estimated_savings_inr || 0),
@@ -131,20 +146,24 @@ export default function SarpanchDashboard({
 
   const filteredPlots = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return plots;
-    return plots.filter(
+    if (!q) return scopedPlots;
+    return scopedPlots.filter(
       (p) =>
         p.farmer_name?.toLowerCase().includes(q) ||
         p.village?.toLowerCase().includes(q) ||
         p.crop_type?.toLowerCase().includes(q)
     );
-  }, [plots, searchQuery]);
+  }, [scopedPlots, searchQuery]);
 
   const handleQuickAddFarmer = async (e) => {
     e.preventDefault();
     if (!quickFarmer.farmer_name.trim()) return;
     setAddingFarmer(true);
-    const phoneE164 = formatPhoneE164(sarpanchProfile?.phone || "9835011201");
+    const customPhone = normalizePhone10(quickFarmer.phone_number || "");
+    const phoneE164 =
+      customPhone.length === 10
+        ? formatPhoneE164(customPhone)
+        : formatPhoneE164(sarpanchProfile?.phone || "9835011201");
     const res = await registerNewPlot(
       {
         ...quickFarmer,
@@ -157,7 +176,7 @@ export default function SarpanchDashboard({
         dialect: "hindi",
         latitude: sarpanchProfile?.latitude ?? 25.3182,
         longitude: sarpanchProfile?.longitude ?? 85.2804,
-        access_type: "community_shared",
+        access_type: customPhone.length === 10 ? "individual" : "community_shared",
       },
       plots,
       clusterOffsets
@@ -165,6 +184,7 @@ export default function SarpanchDashboard({
     onPlotCreated(res.plot);
     setQuickFarmer({
       farmer_name: "",
+      phone_number: "",
       land_name: "",
       crop_type: "Potato",
       growth_stage: "Tuber/Pod",
@@ -212,11 +232,11 @@ export default function SarpanchDashboard({
 
   const atRiskPlots = useMemo(
     () =>
-      plots.filter((p) => {
+      scopedPlots.filter((p) => {
         const r = p.evaluation?.risk_level;
         return r === "CRITICAL_FROST" || r === "BLIGHT_WATCH";
       }),
-    [plots]
+    [scopedPlots]
   );
 
   const villageSummaryText = useMemo(() => {
@@ -469,7 +489,7 @@ export default function SarpanchDashboard({
                     </div>
                     <span className="inline-flex items-center gap-2 shrink-0">
                       <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#DFF2DB]/80 text-[#0F5E2E] whitespace-nowrap">
-                        {plots.length} Plots
+                        {scopedPlots.length} Plots
                       </span>
                       {mapOpen ? (
                         <ChevronUp className="w-4 h-4 text-[#475569]" />
@@ -482,7 +502,7 @@ export default function SarpanchDashboard({
                   {mapOpen && (
                     <div className="p-3 sm:p-4 pt-1 border-t border-[#E5E7EB]">
                       <RiskMap
-                        plots={plots}
+                        plots={scopedPlots}
                         selectedPlotId={selectedPlot?.plot_id}
                         onSelectPlot={onSelectPlot}
                         variant="light"
@@ -530,6 +550,25 @@ export default function SarpanchDashboard({
                           value={quickFarmer.farmer_name}
                           onChange={(e) =>
                             setQuickFarmer({ ...quickFarmer, farmer_name: e.target.value })
+                          }
+                          className="w-full min-h-[44px] rounded-xl border border-[#E5E7EB] bg-[#F8FBF9] px-3 text-sm"
+                        />
+                      </div>
+                      <div className="w-full sm:w-40 min-w-0">
+                        <label className="block text-[11px] font-bold text-[#475569] mb-1">
+                          Farmer Phone (opt.)
+                        </label>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          placeholder="10-digit mobile"
+                          value={quickFarmer.phone_number}
+                          onChange={(e) =>
+                            setQuickFarmer({
+                              ...quickFarmer,
+                              phone_number: normalizePhone10(e.target.value),
+                            })
                           }
                           className="w-full min-h-[44px] rounded-xl border border-[#E5E7EB] bg-[#F8FBF9] px-3 text-sm"
                         />
@@ -831,7 +870,7 @@ export default function SarpanchDashboard({
                   <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3 sm:p-3.5 shadow-sm">
                     <p className="text-[11px] font-semibold text-[#475569]">Farmers Protected</p>
                     <p className="text-lg sm:text-xl font-extrabold text-[#0F5E2E] mt-0.5">
-                      {plots.length}
+                      {scopedPlots.length}
                     </p>
                   </div>
                   <div className="bg-white rounded-2xl border border-[#E5E7EB] p-3 sm:p-3.5 shadow-sm">

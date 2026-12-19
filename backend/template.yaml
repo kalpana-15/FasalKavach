@@ -1,7 +1,66 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  FasalKavach (फसलकवच) — Hyperlocal Frost & Blight Early-Warning System (ap-south-1).
+  FasalKavach (फसलकवच) — Production AWS Serverless Stack (ap-south-1).
+
+Parameters:
+  VoiceBucketName:
+    Type: String
+    Default: fasalkavach-voice-advisories
+    Description: Globally unique S3 bucket name for Polly MP3 advisories
+  JwtSecret:
+    Type: String
+    NoEcho: true
+    Default: change-me-in-production-fasalkavach-jwt-secret
+    Description: HS256 secret for signing/verifying FasalKavach auth tokens
+  PublicAudioBaseUrl:
+    Type: String
+    Default: https://fasalkavach.in
+    Description: Base URL for short SMS audio links (/a/{plot_id}); leave blank to use API Gateway URL after first deploy
+  SarvamApiKey:
+    Type: String
+    Default: none
+    Description: Optional Sarvam AI API key for regional voice transcription (leave 'none' if unused)
+  OpenAiApiKey:
+    Type: String
+    Default: none
+    Description: Optional OpenAI Whisper fallback key for voice transcription (leave 'none' if unused)
+  GeminiApiKey:
+    Type: String
+    Default: none
+    Description: Optional free Google Gemini API key (used when AWS Bedrock is restricted on Free Plan)
+  TextbeeApiKey:
+    Type: String
+    Default: none
+    Description: Optional TextBee API key (free Android SIM SMS gateway, 50 SMS/day)
+  TextbeeDeviceId:
+    Type: String
+    Default: none
+    Description: Optional TextBee Android Device ID (leave none to use your default registered device)
+  TwilioAccountSid:
+    Type: String
+    Default: none
+    Description: Optional Twilio Account SID for trial/live SMS alerts
+  TwilioAuthToken:
+    Type: String
+    Default: none
+    Description: Optional Twilio Auth Token
+  TwilioFromNumber:
+    Type: String
+    Default: none
+    Description: Optional Twilio sender phone number (e.g. +14155551234)
+  TelegramBotToken:
+    Type: String
+    Default: none
+    Description: Optional Telegram Bot token for free text + MP3 alerts
+  TelegramChatId:
+    Type: String
+    Default: none
+    Description: Optional Telegram chat ID for alert delivery
+  OtpFallbackEcho:
+    Type: String
+    Default: "false"
+    Description: Set true only for testing when no SMS/Telegram provider is configured
 
 Globals:
   Function:
@@ -13,20 +72,44 @@ Globals:
         MOCK_AWS: "false"
         S3_VOICE_BUCKET: !Ref VoiceAdvisoryBucket
         BEDROCK_MODEL_ID: "apac.amazon.nova-lite-v1:0"
+        PUBLIC_AUDIO_BASE_URL: !Ref PublicAudioBaseUrl
+        FASALKAVACH_JWT_SECRET: !Ref JwtSecret
+        ALLOW_ANON_DEV: "false"
+        SARVAM_API_KEY: !Ref SarvamApiKey
+        OPENAI_API_KEY: !Ref OpenAiApiKey
+        GEMINI_API_KEY: !Ref GeminiApiKey
+        TEXTBEE_API_KEY: !Ref TextbeeApiKey
+        TEXTBEE_DEVICE_ID: !Ref TextbeeDeviceId
+        TWILIO_ACCOUNT_SID: !Ref TwilioAccountSid
+        TWILIO_AUTH_TOKEN: !Ref TwilioAuthToken
+        TWILIO_FROM_NUMBER: !Ref TwilioFromNumber
+        TELEGRAM_BOT_TOKEN: !Ref TelegramBotToken
+        TELEGRAM_CHAT_ID: !Ref TelegramChatId
+        OTP_FALLBACK_ECHO: !Ref OtpFallbackEcho
 
 Resources:
   # ---------------------------------------------------------------------------
-  # Storage & Database
+  # Storage & Database (6 DynamoDB Tables + S3 Bucket)
   # ---------------------------------------------------------------------------
   VoiceAdvisoryBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: fasalkavach-voice-advisories
+      BucketName: !Ref VoiceBucketName
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldAdvisories
+            Status: Enabled
+            Prefix: advisories/
+            ExpirationInDays: 30
 
   PlotsTable:
     Type: AWS::DynamoDB::Table
@@ -36,6 +119,8 @@ Resources:
       AttributeDefinitions:
         - AttributeName: plot_id
           AttributeType: S
+        - AttributeName: phone
+          AttributeType: S
         - AttributeName: phone_number
           AttributeType: S
         - AttributeName: cluster_id
@@ -44,6 +129,12 @@ Resources:
         - AttributeName: plot_id
           KeyType: HASH
       GlobalSecondaryIndexes:
+        - IndexName: phone-index
+          KeySchema:
+            - AttributeName: phone
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
         - IndexName: PhoneNumberIndex
           KeySchema:
             - AttributeName: phone_number
@@ -106,6 +197,42 @@ Resources:
           Projection:
             ProjectionType: ALL
 
+  OtpsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FasalKavach_Otps
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: phone_number
+          AttributeType: S
+      KeySchema:
+        - AttributeName: phone_number
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl_epoch
+        Enabled: true
+
+  FeedbackTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: FasalKavach_Feedback
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: feedback_id
+          AttributeType: S
+        - AttributeName: plot_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: feedback_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: PlotFeedbackIndex
+          KeySchema:
+            - AttributeName: plot_id
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
   # ---------------------------------------------------------------------------
   # HTTP API Gateway
   # ---------------------------------------------------------------------------
@@ -126,11 +253,54 @@ Resources:
   # ---------------------------------------------------------------------------
   # Lambda Functions
   # ---------------------------------------------------------------------------
+  ApiRouterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: api_handler.lambda_handler
+      CodeUri: .
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PlotsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RiskLogsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ClusterOffsetsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OtpsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FeedbackTable
+        - S3CrudPolicy:
+            BucketName: !Ref VoiceAdvisoryBucket
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - polly:SynthesizeSpeech
+                - sns:Publish
+              Resource: "*"
+      Events:
+        ApiProxyAny:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FasalKavachHttpApi
+            Path: /api/{proxy+}
+            Method: ANY
+        ShortAudioRedirect:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FasalKavachHttpApi
+            Path: /a/{plot_id}
+            Method: GET
+
   EvaluateFrostRiskFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: evaluate_frost_risk.lambda_handler
       CodeUri: .
+      Timeout: 120
+      MemorySize: 512
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref PlotsTable
@@ -153,56 +323,33 @@ Resources:
           Properties:
             Schedule: cron(30 10 * * ? *)
             Description: Daily 4:00 PM IST microclimate frost & blight evaluation
-        EvaluateApi:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FasalKavachHttpApi
-            Path: /api/evaluate
-            Method: POST
 
-  LogFarmerFeedbackFunction:
-    Type: AWS::Serverless::Function
+  # ---------------------------------------------------------------------------
+  # CloudWatch Monitoring
+  # ---------------------------------------------------------------------------
+  DailyBatchFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
     Properties:
-      Handler: log_farmer_feedback.lambda_handler
-      CodeUri: .
-      Policies:
-        - DynamoDBReadPolicy:
-            TableName: !Ref PlotsTable
-        - DynamoDBCrudPolicy:
-            TableName: !Ref ClusterOffsetsTable
-      Events:
-        FeedbackApi:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FasalKavachHttpApi
-            Path: /api/feedback
-            Method: POST
-
-  AnalyzeLeafPhotoFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      Handler: analyze_leaf_photo.lambda_handler
-      CodeUri: .
-      Policies:
-        - S3CrudPolicy:
-            BucketName: !Ref VoiceAdvisoryBucket
-        - Statement:
-            - Effect: Allow
-              Action:
-                - bedrock:InvokeModel
-                - polly:SynthesizeSpeech
-              Resource: "*"
-      Events:
-        LeafTriageApi:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref FasalKavachHttpApi
-            Path: /api/leaf-triage
-            Method: POST
+      AlarmName: FasalKavach-4PM-Batch-Errors
+      AlarmDescription: Alerts if the daily 4:00 PM IST frost evaluation Lambda throws an error
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref EvaluateFrostRiskFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
 
 Outputs:
   ApiEndpoint:
-    Description: HTTP API endpoint URL for Vite/PWA VITE_API_BASE_URL
+    Description: HTTP API endpoint URL for PWA VITE_API_BASE_URL
     Value: !Sub "https://${FasalKavachHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
   VoiceBucketName:
     Value: !Ref VoiceAdvisoryBucket
+  ShortAudioPattern:
+    Description: Short audio link pattern served by API Gateway
+    Value: !Sub "https://${FasalKavachHttpApi}.execute-api.${AWS::Region}.amazonaws.com/a/{plot_id}"

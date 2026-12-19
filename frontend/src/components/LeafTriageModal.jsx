@@ -107,6 +107,8 @@ export default function LeafTriageModal({
     if (!verdict) return;
     playAdvisoryAudio({
       id: "leaf-verdict",
+      audioUrl: verdict.audio?.audio_url || "",
+      mockAudio: Boolean(verdict.audio?.mock_audio ?? true),
       text: verdict.verdict_lines_hi.join(" "),
       dialect: "hindi",
     });

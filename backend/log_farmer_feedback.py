@@ -237,22 +237,30 @@ def record_ground_truth(
         }
     )
 
+    feedback_entry = {
+        "feedback_id": f"fb-{uuid.uuid4().hex[:6]}",
+        "plot_id": plot_id,
+        "farmer_name": plot.get("farmer_name"),
+        "village": f"{plot.get('village')}, {plot.get('district')}",
+        "cluster_id": cluster_id,
+        "outcome": outcome,
+        "irrigation_done": irrigation_done,
+        "previous_alert": previous_alert,
+        "delta_local_before": Decimal(str(cal["delta_before"])),
+        "delta_local_after": Decimal(str(cal["delta_after"])),
+        "fatigue_adjusted": cal["fatigue_adjusted"],
+        "consensus_met": cal["consensus_met"],
+        "savings_added_inr": savings_added,
+        "reported_at": _now_ist(),
+    }
+    feedback_table = dynamodb.Table("FasalKavach_Feedback")
+    feedback_table.put_item(Item=feedback_entry)
+
     return {
         "feedback": {
-            "feedback_id": f"fb-{uuid.uuid4().hex[:6]}",
-            "plot_id": plot_id,
-            "farmer_name": plot.get("farmer_name"),
-            "village": f"{plot.get('village')}, {plot.get('district')}",
-            "cluster_id": cluster_id,
-            "outcome": outcome,
-            "irrigation_done": irrigation_done,
-            "previous_alert": previous_alert,
+            **feedback_entry,
             "delta_local_before": cal["delta_before"],
             "delta_local_after": cal["delta_after"],
-            "fatigue_adjusted": cal["fatigue_adjusted"],
-            "consensus_met": cal["consensus_met"],
-            "savings_added_inr": savings_added,
-            "reported_at": _now_ist(),
         },
         "cluster_offset": {
             "cluster_id": cluster_id,

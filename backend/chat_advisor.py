@@ -13,6 +13,8 @@ import re
 import urllib.request
 import uuid
 
+from ai_providers import generate_gemini_json
+
 def _load_dotenv_if_present() -> None:
     env_path = Path(__file__).resolve().parent / ".env"
     if not env_path.exists():
@@ -302,25 +304,36 @@ def _build_local_reply(plot: dict, evaluation: dict, messages: list, language: s
 def answer_fasal_salah_chat(plot: dict, evaluation: dict, messages: list, language: str = "hindi") -> dict:
     """Answers farmer follow-up question grounded in plot telemetry and chat thread."""
     if not MOCK_AWS:
+        lang = (language or plot.get("dialect") or "hindi").lower()
+        history_lines = "\n".join(
+            f"{m.get('role', 'user').upper()}: {m.get('text', '')}"
+            for m in messages[-8:]
+        )
+        system_prompt = (
+            "You are FasalKavach (Fasal Salah), a hyperlocal crop advisor for Indian smallholder farmers. "
+            f"Respond concisely in 2 sentences in {lang} dialect. "
+            f"Plot telemetry: crop={plot.get('crop_type')}, stage={plot.get('growth_stage')}, "
+            f"village={plot.get('village')}, risk={evaluation.get('risk_level')}, "
+            f"min_temp={evaluation.get('adjusted_t_min')}C, humidity={evaluation.get('relative_humidity_pct')}%, "
+            f"wind={evaluation.get('wind_speed_kmh')}km/h, precip={evaluation.get('precipitation_mm')}mm, "
+            f"safe_window={(evaluation.get('safe_window') or {}).get('action_window')}. "
+            "Return strict JSON: {\"reply\": \"...\", \"topic\": \"urea|irrigation|fog_blight|frost|morning_check|spray_fungicide|general\"}."
+        )
+
+        gemini_res = generate_gemini_json(system_prompt, history_lines, temperature=0.25)
+        if gemini_res and gemini_res.get("reply"):
+            local_fallback = _build_local_reply(plot, evaluation, messages, lang)
+            return {
+                "reply": gemini_res["reply"],
+                "followUps": local_fallback["followUps"],
+                "topic": gemini_res.get("topic") or local_fallback["topic"],
+                "source": "gemini",
+            }
+
         try:
             import boto3  # noqa: PLC0415
 
             client = boto3.client("bedrock-runtime", region_name=AWS_REGION)
-            lang = (language or plot.get("dialect") or "hindi").lower()
-            history_lines = "\n".join(
-                f"{m.get('role', 'user').upper()}: {m.get('text', '')}"
-                for m in messages[-8:]
-            )
-            system_prompt = (
-                "You are FasalKavach (Fasal Salah), a hyperlocal crop advisor for Indian smallholder farmers. "
-                f"Respond concisely in 2 sentences in {lang} dialect. "
-                f"Plot telemetry: crop={plot.get('crop_type')}, stage={plot.get('growth_stage')}, "
-                f"village={plot.get('village')}, risk={evaluation.get('risk_level')}, "
-                f"min_temp={evaluation.get('adjusted_t_min')}C, humidity={evaluation.get('relative_humidity_pct')}%, "
-                f"wind={evaluation.get('wind_speed_kmh')}km/h, precip={evaluation.get('precipitation_mm')}mm, "
-                f"safe_window={(evaluation.get('safe_window') or {}).get('action_window')}. "
-                "Return strict JSON: {\"reply\": \"...\", \"topic\": \"urea|irrigation|fog_blight|frost|morning_check|spray_fungicide|general\"}."
-            )
             resp = client.converse(
                 modelId=BEDROCK_MODEL_ID,
                 system=[{"text": system_prompt}],
@@ -390,6 +403,10 @@ def transcribe_and_answer_audio(
     _load_dotenv_if_present()
     sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if sarvam_key.lower() in ("none", "null"):
+        sarvam_key = ""
+    if openai_key.lower() in ("none", "null"):
+        openai_key = ""
     transcript = ""
 
     if sarvam_key and audio_bytes:
