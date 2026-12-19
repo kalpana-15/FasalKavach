@@ -700,6 +700,13 @@ def create_plot_record(user: dict, body: dict) -> dict:
         "area_acres": area_acres,
         "dialect": (body.get("dialect") or "hindi").lower(),
         "access_type": body.get("access_type", "individual"),
+        "source_role": (body.get("source_role") or auth_meta["registered_by_role"]).upper(),
+        "managed_by_sarpanch": (
+            bool(body["managed_by_sarpanch"])
+            if "managed_by_sarpanch" in body and body["managed_by_sarpanch"] is not None
+            else auth_meta["registered_by_role"] == "SARPANCH"
+        ),
+        "sarpanch_phone": body.get("sarpanch_phone", ""),
         "city_forecast_temp": 8.0,
         "registered_by_user_id": auth_meta["registered_by_user_id"],
         "registered_by_role": auth_meta["registered_by_role"],
@@ -757,7 +764,12 @@ def create_plot_record(user: dict, body: dict) -> dict:
             )
 
     baseline_eval = evaluate_plot_risk(new_plot, delta_local=cluster_delta)
-    advisory = generate_and_dispatch_alert(new_plot, baseline_eval, dispatch_sms=False)
+    advisory = generate_and_dispatch_alert(
+        new_plot,
+        baseline_eval,
+        dispatch_sms=False,
+        is_baseline=True,
+    )
     _persist_risk_log(baseline_eval, advisory)
 
     return {
@@ -801,6 +813,17 @@ def run_scheduled_4pm_batch(dispatch_sms: bool = True, weather_fetcher=None) -> 
     evaluated_items = []
     alerts = []
 
+    if MOCK_AWS:
+        db = load_local_db()
+        all_logs = db.get("FasalKavach_RiskLogs", [])
+        prev_by_plot = {}
+        for entry in all_logs:
+            pid = entry.get("plot_id")
+            if pid:
+                prev_by_plot[pid] = entry.get("risk_level")
+    else:
+        prev_by_plot = {}
+
     for plot in plots:
         cluster_key = _cluster_key_for_plot(plot)
         delta_local = offsets.get(plot.get("cluster_id", ""), 0.0)
@@ -812,9 +835,18 @@ def run_scheduled_4pm_batch(dispatch_sms: bool = True, weather_fetcher=None) -> 
         evaluated_items.append({"plot": plot, "evaluation": ev})
 
         advisory_res = None
+        prev_risk = prev_by_plot.get(plot.get("plot_id"))
         if ev["risk_level"] in ("CRITICAL_FROST", "BLIGHT_WATCH"):
             advisory_res = generate_and_dispatch_alert(
                 plot, ev, dispatch_sms=False  # Grouped/household SMS handled below
+            )
+            alerts.append(advisory_res)
+        elif ev["risk_level"] == "SAFE" and prev_risk in ("CRITICAL_FROST", "BLIGHT_WATCH"):
+            advisory_res = generate_and_dispatch_alert(
+                plot,
+                ev,
+                dispatch_sms=dispatch_sms,
+                previous_risk_level=prev_risk,
             )
             alerts.append(advisory_res)
 
@@ -854,6 +886,10 @@ def evaluate_and_dispatch_for_api(user: dict, body: dict) -> dict:
     delta_local = float(body.get("delta_local", offsets.get(plot.get("cluster_id", ""), 0.0)))
     sim_override = body.get("simulator_override")
     dispatch_sms = bool(body.get("dispatch_sms", True))
+    previous_risk_level = (
+        body.get("previous_risk_level")
+        or (plot.get("evaluation") or {}).get("risk_level")
+    )
 
     ev = evaluate_plot_risk(plot, delta_local=delta_local, simulator_override=sim_override)
     advisory = generate_and_dispatch_alert(
@@ -861,6 +897,8 @@ def evaluate_and_dispatch_for_api(user: dict, body: dict) -> dict:
         ev,
         dispatch_sms=dispatch_sms,
         silent_safe=bool(body.get("silent_safe", True)),
+        previous_risk_level=previous_risk_level,
+        is_baseline=bool(body.get("is_baseline", False)),
     )
     _persist_risk_log(ev, advisory)
 

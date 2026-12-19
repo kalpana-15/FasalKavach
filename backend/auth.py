@@ -267,13 +267,35 @@ def verify_otp(phone_number: str, otp: str, name: str = None) -> dict:
     return {"token": token, "user": user}
 
 
+def _is_plot_visible_to_sarpanch(plot: dict, user: dict) -> bool:
+    allowed = set(user.get("assigned_cluster_ids") or [])
+    if plot.get("cluster_id") not in allowed:
+        return False
+    # Keep individual self-registered farmers strictly separate from Sarpanch views
+    if plot.get("managed_by_sarpanch") is False:
+        return False
+    source_role = (plot.get("source_role") or "").upper()
+    reg_role = (plot.get("registered_by_role") or "").upper()
+    access_type = (plot.get("access_type") or "").lower()
+    if source_role == "FARMER" or reg_role == "FARMER":
+        return False
+    if access_type in ("individual", "individual_multi_plot") and plot.get("managed_by_sarpanch") is not True:
+        return False
+    if plot.get("sarpanch_phone") and user.get("phone_number"):
+        try:
+            if normalize_phone(plot["sarpanch_phone"]) != normalize_phone(user["phone_number"]):
+                return False
+        except ValueError:
+            pass
+    return True
+
+
 def filter_plots_for_user(plots: list, user: dict) -> list:
     role = (user.get("role") or "FARMER").upper()
     if role == "ADMIN":
         return list(plots)
     if role == "SARPANCH":
-        allowed = set(user.get("assigned_cluster_ids") or [])
-        return [p for p in plots if p.get("cluster_id") in allowed]
+        return [p for p in plots if _is_plot_visible_to_sarpanch(p, user)]
     # FARMER: strictly own phone_number plots
     user_phone = normalize_phone(user["phone_number"])
     return [
@@ -288,7 +310,7 @@ def can_access_plot(user: dict, plot: dict) -> bool:
     if role == "ADMIN":
         return True
     if role == "SARPANCH":
-        return plot.get("cluster_id") in set(user.get("assigned_cluster_ids") or [])
+        return _is_plot_visible_to_sarpanch(plot, user)
     return normalize_phone(plot.get("phone_number", "")) == normalize_phone(
         user["phone_number"]
     )
@@ -327,6 +349,22 @@ def authorize_plot_creation(user: dict, payload: dict, cluster_id: str) -> dict:
         }
 
     if role == "ADMIN":
+        requested_source = (payload.get("source_role") or "").upper()
+        managed_flag = payload.get("managed_by_sarpanch")
+        if requested_source == "FARMER" or managed_flag is False:
+            return {
+                "phone_number": target_phone,
+                "registered_by_user_id": user["user_id"],
+                "registered_by_role": "FARMER",
+                "registration_mode": "SELF",
+            }
+        if requested_source == "SARPANCH" or managed_flag is True:
+            return {
+                "phone_number": target_phone,
+                "registered_by_user_id": user["user_id"],
+                "registered_by_role": "SARPANCH",
+                "registration_mode": "PROXY",
+            }
         mode = (
             "SELF"
             if target_phone == normalize_phone(user["phone_number"])

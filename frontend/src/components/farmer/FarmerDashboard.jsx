@@ -127,9 +127,6 @@ export default function FarmerDashboard({
   onFeedbackRecorded,
   onLogout,
   isOnline,
-  canInstall,
-  isInstalled,
-  onPromptInstall,
 }) {
   const [activeTab, setActiveTab] = useState("plots");
   const [mobileWeatherOpen, setMobileWeatherOpen] = useState(false);
@@ -247,9 +244,6 @@ export default function FarmerDashboard({
       <PastoralTopBar
         isOnline={isOnline}
         onGoHome={() => handleChangeTab("plots")}
-        canInstall={canInstall}
-        isInstalled={isInstalled}
-        onPromptInstall={onPromptInstall}
         rightSlot={
           <button
             type="button"

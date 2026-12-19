@@ -63,19 +63,43 @@
 
 /* Custom Leaflet polish and pulsing frost marker */
 .leaflet-container {
-  background: #0f172a;
+  background: #08090b;
   font-family: "Inter", "Noto Sans Devanagari", sans-serif;
 }
 
+.dark-map-tiles .leaflet-tile-pane {
+  filter: invert(94%) hue-rotate(180deg) brightness(0.86) contrast(0.95) saturate(0.42);
+}
+
+.dark-map-tiles .leaflet-control-zoom a {
+  background: #101318 !important;
+  color: #e2e8f0 !important;
+  border-color: #262e37 !important;
+}
+
+.dark-map-tiles .leaflet-control-zoom a:hover {
+  background: #171b22 !important;
+  color: #34d399 !important;
+}
+
+.dark-map-tiles .leaflet-control-attribution {
+  background: rgba(8, 9, 11, 0.85) !important;
+  color: #71717a !important;
+}
+
+.dark-map-tiles .leaflet-control-attribution a {
+  color: #6ee7b7 !important;
+}
+
 .leaflet-popup-content-wrapper {
-  background: #0f172a;
-  color: #f8fafc;
-  border: 1px solid #334155;
+  background: #101318;
+  color: #f4f4f5;
+  border: 1px solid #262e37;
   border-radius: 0.75rem;
 }
 
 .leaflet-popup-tip {
-  background: #0f172a;
+  background: #101318;
 }
 
 @keyframes pulseRing {
@@ -97,7 +121,57 @@
   animation: pulseRing 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
 
-/* Custom range slider styling */
+/* Purposeful workflow micro-interactions */
+@keyframes fkFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fkPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.fk-fade-up {
+  animation: fkFadeUp 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fk-pop {
+  animation: fkPop 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fk-press {
+  transition: transform 120ms ease, background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 180ms ease;
+}
+
+.fk-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fk-fade-up,
+  .fk-pop,
+  .frost-pulse {
+    animation: none !important;
+  }
+  .fk-press {
+    transition: none !important;
+  }
+}
+
+/* Range slider base (per-slider accent-* utilities handle semantic frost/blight/safe colors) */
 input[type="range"] {
-  accent-color: #2e8b57;
+  cursor: pointer;
 }

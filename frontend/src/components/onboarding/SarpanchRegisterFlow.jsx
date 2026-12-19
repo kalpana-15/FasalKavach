@@ -232,6 +232,11 @@ export default function SarpanchRegisterFlow({
           latitude: profile.latitude + i * 0.0025,
           longitude: profile.longitude + i * 0.0025,
           access_type: "community_shared",
+          source_role: "SARPANCH",
+          registered_by_role: "SARPANCH",
+          registration_mode: "PROXY",
+          managed_by_sarpanch: true,
+          sarpanch_phone: tenPhone,
         },
         runningPlots,
         clusterOffsets

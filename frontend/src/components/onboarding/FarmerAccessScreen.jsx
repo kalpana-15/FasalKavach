@@ -14,9 +14,6 @@ export default function FarmerAccessScreen({
   rememberedAccounts = [],
   onQuickContinue,
   isOnline,
-  canInstall,
-  isInstalled,
-  onPromptInstall,
 }) {
   const latestAccount = rememberedAccounts[0] || null;
 
@@ -25,9 +22,6 @@ export default function FarmerAccessScreen({
       <PastoralTopBar
         onBack={onBack}
         isOnline={isOnline}
-        canInstall={canInstall}
-        isInstalled={isInstalled}
-        onPromptInstall={onPromptInstall}
       />
 
       <main className="flex-1 flex items-center justify-center px-4 py-5 sm:py-8">

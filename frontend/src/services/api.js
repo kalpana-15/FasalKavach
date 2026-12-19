@@ -295,15 +295,15 @@ export function buildLocalDualAdvisory(plot, evaluation) {
     polly_script = `<speak>नमस्ते ${firstName} जी। पिछले ${fogHrs} घंटों से हवा में नमी नब्बे प्रतिशत से ज़्यादा है और घना कोहरा है। आपके ${cropHi} की फसल में झुलसा रोग लग सकता है। <break time="400ms"/>आज यूरिया का छिड़काव न करें और सुबह फसल की जांच ज़रूर करें।</speak>`;
   } else {
     if (dialect === "english") {
-      display_text = `Namaste ${firstName} ji. Tonight's forecast for your ${crop} plot in ${village} (${district}) is SAFE (Adj Min ${tMin}°C, Dew Pt ${dewPt}°C). No frost or blight intervention needed.`;
+      display_text = `Namaste ${firstName} ji. Tonight's forecast for your ${crop} plot in ${village} (${district}) is SAFE (Adj Min ${tMin}°C, Dew Pt ${dewPt}°C). Everything is fine and no irrigation or spraying is needed today.`;
     } else if (dialect === "bhojpuri") {
-      display_text = `प्रणाम ${firstName} जी। आज रात ${village} में रउआ ${cropHi} के खेत में पाला या झुलसा के कवनो खतरा नइखे। मौसम सामान्य रही।`;
+      display_text = `प्रणाम ${firstName} जी। आज रात ${village} में रउआ ${cropHi} के खेत सुरक्षित बा। आज कवनो सिंचाई या छिड़काव के जरूरत नइखे, मौसम सामान्य रही।`;
     } else if (dialect === "maithili") {
-      display_text = `प्रणाम ${firstName} जी। आइ राति ${village} मे अहाँक ${cropHi} खेत मे पाला वा झुलसाक कोनो खतरा नहि अछि। मौसम सामान्य रहत।`;
+      display_text = `प्रणाम ${firstName} जी। आइ राति ${village} मे अहाँक ${cropHi} खेत सुरक्षित अछि। आइ कोनो पटवन वा छिड़कावक जरूरत नहि अछि, मौसम सामान्य रहत।`;
     } else {
-      display_text = `नमस्ते ${firstName} जी। आज रात ${village} में आपके ${cropHi} के खेत में पाला या झुलसा रोग का कोई खतरा नहीं है। मौसम सामान्य रहेगा।`;
+      display_text = `नमस्ते ${firstName} जी। आज रात ${village} में आपके ${cropHi} के खेत में पाला या झुलसा रोग का कोई खतरा नहीं है। आज कुछ करने की जरूरत नहीं है, मौसम सामान्य रहेगा।`;
     }
-    polly_script = `<speak>नमस्ते ${firstName} जी। आज रात आपके ${cropHi} के खेत में पाला या झुलसा रोग का कोई खतरा नहीं है। <break time="400ms"/>मौसम सामान्य रहेगा।</speak>`;
+    polly_script = `<speak>नमस्ते ${firstName} जी। आज रात आपके ${cropHi} के खेत में पाला या झुलसा रोग का कोई खतरा नहीं है। <break time="400ms"/>आज कुछ करने की जरूरत नहीं है, मौसम सामान्य रहेगा।</speak>`;
   }
 
   const today = new Date().toISOString().slice(0, 10);
@@ -325,8 +325,8 @@ export function buildLocalDualAdvisory(plot, evaluation) {
     smsEn = `FASALKAVACH [BLIGHT WATCH]: ${crop} (${district}) ${fogHrs}h dense fog >90% RH.\nACTION: Avoid urea spray today; check leaves AM.\nAudio: ${shortAudioLabel}\nReply 1=Checked`;
     smsHi = `फसलकवच [झुलसा रोग सतर्कता]: ${district} (${village}) - ${cropHi} पर ${fogHrs} घंटे घना कोहरा (>90% नमी)।\nउपाय: आज यूरिया का छिड़काव न करें, सुबह पत्तियां जांचें।\nसुनें: ${shortAudioLabel}\nजांच के बाद 1 लिखकर भेजें।`;
   } else {
-    smsEn = `FASALKAVACH [SAFE]: ${crop} (${district}) normal tonight (Dew Pt ${dewPt}C). No intervention needed.`;
-    smsHi = `फसलकवच [सुरक्षित]: ${district} (${village}) - ${cropHi} के लिए आज रात मौसम सामान्य है।`;
+    smsEn = `FASALKAVACH [SAFE]: ${crop} (${district}) is safe tonight (Dew Pt ${dewPt}C). Everything is fine and nothing needed today.`;
+    smsHi = `फसलकवच [सुरक्षित]: ${district} (${village}) - ${cropHi} के लिए आज रात सब ठीक है। किसी सिंचाई या छिड़काव की जरूरत नहीं है।`;
   }
 
   const primarySms = dialect === "english" ? smsEn : smsHi;
@@ -566,7 +566,15 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
   return { evaluation, advisory_dispatch, household_digest };
 }
 
-export async function runRiskEvaluation({ plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets }) {
+export async function runRiskEvaluation({
+  plot,
+  deltaLocal,
+  simulatorOverride,
+  allPlots,
+  clusterOffsets,
+  silentSafe = true,
+  previousRiskLevel,
+}) {
   const remote = await tryFetchBackend("/api/evaluate", {
     method: "POST",
     body: JSON.stringify({
@@ -574,10 +582,30 @@ export async function runRiskEvaluation({ plot, deltaLocal, simulatorOverride, a
       plot_id: plot.plot_id,
       delta_local: deltaLocal,
       simulator_override: simulatorOverride,
+      silent_safe: silentSafe,
+      previous_risk_level: previousRiskLevel ?? plot?.evaluation?.risk_level,
     }),
   });
   if (remote?.evaluation) return remote;
-  return evaluateLocalSimulation(plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets);
+  const local = evaluateLocalSimulation(plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets);
+  const prevRisk = previousRiskLevel ?? plot?.evaluation?.risk_level;
+  const isAllClear =
+    local.evaluation.risk_level === "SAFE" &&
+    (prevRisk === "CRITICAL_FROST" || prevRisk === "BLIGHT_WATCH");
+  const shouldSendSafe = !silentSafe || isAllClear;
+  return {
+    ...local,
+    advisory_dispatch: {
+      ...local.advisory_dispatch,
+      silent: local.evaluation.risk_level === "SAFE" ? !shouldSendSafe : false,
+      notice_type:
+        local.evaluation.risk_level === "SAFE"
+          ? isAllClear
+            ? "ALL_CLEAR"
+            : "QUIET_SAFE"
+          : "ALERT",
+    },
+  };
 }
 
 export async function registerNewPlot(formData, allPlots, clusterOffsets) {
@@ -615,6 +643,15 @@ export async function registerNewPlot(formData, allPlots, clusterOffsets) {
     area_unit: areaUnit,
     area_acres: areaAcres,
     dialect: (formData.dialect || "hindi").toLowerCase(),
+    access_type: formData.access_type || "individual",
+    source_role: formData.source_role || "",
+    registered_by_role: formData.registered_by_role || "",
+    registration_mode: formData.registration_mode || "",
+    managed_by_sarpanch:
+      typeof formData.managed_by_sarpanch === "boolean"
+        ? formData.managed_by_sarpanch
+        : undefined,
+    sarpanch_phone: formData.sarpanch_phone || "",
     city_forecast_temp: 8.2,
   };
 

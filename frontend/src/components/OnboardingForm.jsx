@@ -10,6 +10,7 @@ export default function OnboardingForm({
   onTogglePinAdjust,
   onSetDraftCoords,
   onPlotCreated,
+  embedded = false,
 }) {
   const [form, setForm] = useState({
     farmer_name: "",
@@ -80,23 +81,31 @@ export default function OnboardingForm({
   };
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl">
-      <div className="flex items-center justify-between gap-2 mb-4">
-        <div>
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <PlusCircle className="w-4 h-4 text-emerald-400" />
-            Zero-Friction Plot Onboarding
-          </h2>
-          <p className="text-xs text-slate-400">
-            Register farm plot into DynamoDB &amp; run instant baseline microclimate check
-          </p>
+    <div
+      className={
+        embedded
+          ? "pt-2"
+          : "bg-[#101318] border border-[#1E242B] rounded-2xl p-4 sm:p-5 shadow-[0_10px_30px_-14px_rgba(0,0,0,0.65)]"
+      }
+    >
+      {!embedded && (
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 className="text-sm sm:text-base font-semibold text-[#F4F4F5] flex items-center gap-2">
+              <PlusCircle className="w-4 h-4 text-[#34D399]" />
+              Register New Farm Plot
+            </h2>
+            <p className="text-xs text-[#9CA3AF]">
+              Add a farm plot &amp; run an instant baseline microclimate check
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-[#D4D4D8] mb-1">
               Farmer Name
             </label>
             <input
@@ -105,12 +114,12 @@ export default function OnboardingForm({
               placeholder="e.g., Mohan Mahto"
               value={form.farmer_name}
               onChange={(e) => setForm({ ...form, farmer_name: e.target.value })}
-              className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+              className="w-full rounded-xl bg-[#0B0D11] border border-[#262E37] px-3 py-2 text-sm text-[#F4F4F5] placeholder:text-[#475569] focus:outline-none focus:border-[#34D399]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-[#D4D4D8] mb-1">
               Phone (Shared Household Supported)
             </label>
             <input
@@ -119,32 +128,32 @@ export default function OnboardingForm({
               placeholder="+919835011201"
               value={form.phone_number}
               onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
-              className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+              className="w-full rounded-xl bg-[#0B0D11] border border-[#262E37] px-3 py-2 text-sm text-[#F4F4F5] placeholder:text-[#475569] focus:outline-none focus:border-[#34D399]"
             />
           </div>
         </div>
 
         {/* PIN Code + Fallback Lookup */}
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1">
+          <label className="block text-xs font-medium text-[#D4D4D8] mb-1">
             Village PIN Code (with Rural Block Centroid Fallback)
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <input
               type="text"
               maxLength={6}
               value={form.pin_code}
               onChange={(e) => setForm({ ...form, pin_code: e.target.value })}
               placeholder="801302"
-              className="w-32 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+              className="w-32 rounded-xl bg-[#0B0D11] border border-[#262E37] px-3 py-2 text-sm text-[#F4F4F5] focus:outline-none focus:border-[#34D399]"
             />
             <button
               type="button"
               onClick={handlePinLookup}
               disabled={lookingUp}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white border border-slate-700 transition"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#171B22] hover:bg-[#1F242D] text-xs font-semibold text-[#E4E4E7] border border-[#262E37] transition"
             >
-              <Search className="w-3.5 h-3.5 text-emerald-400" />
+              <Search className="w-3.5 h-3.5 text-[#34D399]" />
               {lookingUp ? "Looking up..." : "Lookup PIN"}
             </button>
             <button
@@ -152,16 +161,16 @@ export default function OnboardingForm({
               onClick={() => onTogglePinAdjust(!pinAdjustMode)}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition ${
                 pinAdjustMode
-                  ? "bg-sky-600 text-white border-sky-400"
-                  : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700"
+                  ? "bg-[#10B981]/20 text-[#6EE7B7] border-[#10B981]/40"
+                  : "bg-[#171B22] hover:bg-[#1F242D] text-[#D4D4D8] border-[#262E37]"
               }`}
             >
               <Crosshair className="w-3.5 h-3.5" />
               {pinAdjustMode ? "Done Adjusting" : "Adjust Map Pin"}
             </button>
           </div>
-          <div className="mt-1.5 text-[11px] text-slate-400 flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <div className="mt-1.5 text-[11px] text-[#9CA3AF] flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
             <span>
               {form.village}, {form.district} ({draftCoords?.latitude ?? 25.3182},{" "}
               {draftCoords?.longitude ?? 85.2804})
@@ -170,7 +179,7 @@ export default function OnboardingForm({
           {pinStatus && (
             <p
               className={`mt-1 text-[11px] ${
-                pinStatus.type === "fallback" ? "text-amber-300" : "text-emerald-300"
+                pinStatus.type === "fallback" ? "text-[#FDE68A]" : "text-[#6EE7B7]"
               }`}
             >
               {pinStatus.message}
@@ -181,11 +190,11 @@ export default function OnboardingForm({
         {/* Crop, Stage, Area, Dialect */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Crop</label>
+            <label className="block text-xs font-medium text-[#D4D4D8] mb-1">Crop</label>
             <select
               value={form.crop_type}
               onChange={(e) => setForm({ ...form, crop_type: e.target.value })}
-              className="w-full rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              className="w-full rounded-xl bg-[#0B0D11] border border-[#262E37] px-2.5 py-2 text-xs text-[#F4F4F5] focus:outline-none focus:border-[#34D399]"
             >
               <option value="Potato">Potato (आलू)</option>
               <option value="Mustard">Mustard (सरसों)</option>
@@ -195,11 +204,11 @@ export default function OnboardingForm({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Stage</label>
+            <label className="block text-xs font-medium text-[#D4D4D8] mb-1">Stage</label>
             <select
               value={form.growth_stage}
               onChange={(e) => setForm({ ...form, growth_stage: e.target.value })}
-              className="w-full rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              className="w-full rounded-xl bg-[#0B0D11] border border-[#262E37] px-2.5 py-2 text-xs text-[#F4F4F5] focus:outline-none focus:border-[#34D399]"
             >
               <option value="Seedling">Seedling</option>
               <option value="Vegetative">Vegetative</option>
@@ -209,7 +218,7 @@ export default function OnboardingForm({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Area</label>
+            <label className="block text-xs font-medium text-[#D4D4D8] mb-1">Area</label>
             <div className="flex">
               <input
                 type="number"
@@ -217,12 +226,12 @@ export default function OnboardingForm({
                 min="0.1"
                 value={form.area_value}
                 onChange={(e) => setForm({ ...form, area_value: e.target.value })}
-                className="w-1/2 rounded-l-xl bg-slate-950 border border-slate-700 px-2 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                className="w-1/2 rounded-l-xl bg-[#0B0D11] border border-[#262E37] px-2 py-2 text-xs text-[#F4F4F5] focus:outline-none focus:border-[#34D399]"
               />
               <select
                 value={form.area_unit}
                 onChange={(e) => setForm({ ...form, area_unit: e.target.value })}
-                className="w-1/2 rounded-r-xl bg-slate-900 border-y border-r border-slate-700 px-1 py-2 text-xs text-slate-200"
+                className="w-1/2 rounded-r-xl bg-[#171B22] border-y border-r border-[#262E37] px-1 py-2 text-xs text-[#E4E4E7]"
               >
                 <option value="bigha">Bigha</option>
                 <option value="acres">Acres</option>
@@ -231,11 +240,11 @@ export default function OnboardingForm({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Dialect</label>
+            <label className="block text-xs font-medium text-[#D4D4D8] mb-1">Dialect</label>
             <select
               value={form.dialect}
               onChange={(e) => setForm({ ...form, dialect: e.target.value })}
-              className="w-full rounded-xl bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+              className="w-full rounded-xl bg-[#0B0D11] border border-[#262E37] px-2.5 py-2 text-xs text-[#F4F4F5] focus:outline-none focus:border-[#34D399]"
             >
               <option value="hindi">Hindi (हिन्दी)</option>
               <option value="bhojpuri">Bhojpuri (भोजपुरी)</option>
@@ -248,14 +257,14 @@ export default function OnboardingForm({
         <button
           type="submit"
           disabled={submitting}
-          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold text-white shadow-lg shadow-emerald-950/50 transition disabled:opacity-60"
+          className="w-full py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-sm font-bold text-[#052E16] transition disabled:opacity-60"
         >
-          {submitting ? "Registering & Running Baseline Risk Check..." : "Register Plot & Run Baseline Check"}
+          {submitting ? "Registering & Running Baseline Check..." : "Register Plot & Run Baseline Check"}
         </button>
 
         {createdBanner && (
-          <div className="rounded-xl bg-emerald-950/60 border border-emerald-600/40 px-3 py-2 flex items-center gap-2 text-xs text-emerald-200">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="rounded-xl bg-[#10B981]/12 border border-[#10B981]/30 px-3 py-2 flex items-center gap-2 text-xs text-[#6EE7B7]">
+            <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0" />
             <span>{createdBanner}</span>
           </div>
         )}

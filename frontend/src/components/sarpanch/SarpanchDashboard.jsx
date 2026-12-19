@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   CheckCircle2,
@@ -32,7 +32,12 @@ import {
   runRiskEvaluation,
 } from "../../services/api";
 import { formatPhoneE164, normalizePhone10 } from "../../utils/routing";
-import { speakVoiceText, stopVoicePlayback } from "../../utils/voice";
+import { filterFeedbackForPlots, filterPlotsForSarpanch } from "../../utils/plotScope";
+import {
+  playAdvisoryAudio,
+  stopAdvisoryAudio,
+  subscribeAudioPlayer,
+} from "../../utils/audioPlayer";
 import { PastoralTopBar } from "../ui/PastoralChrome";
 
 const PRIMARY_NAV_ITEMS = [
@@ -72,6 +77,7 @@ export default function SarpanchDashboard({
   clusterOffsets,
   feedbackHistory,
   checklistsByPlot = {},
+  accounts = {},
   sarpanchProfile,
   selectedPlotId,
   onSelectPlot,
@@ -104,25 +110,43 @@ export default function SarpanchDashboard({
   const [dialect, setDialect] = useState("hindi");
   const [simResult, setSimResult] = useState(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [summaryLang, setSummaryLang] = useState("hi");
-  const [summaryPlaying, setSummaryPlaying] = useState(false);
+  const [audioState, setAudioState] = useState({
+    activeId: null,
+    isPlaying: false,
+    mode: "idle",
+    progress: 0,
+    message: "",
+  });
+
+  useEffect(() => subscribeAudioPlayer(setAudioState), []);
+  useEffect(() => () => stopAdvisoryAudio(), []);
+
+  const isPlaying = audioState.isPlaying && audioState.activeId === "sarpanch-broadcast";
+  const summaryPlaying = audioState.isPlaying && audioState.activeId === "sarpanch-summary";
   const [summarySentMsg, setSummarySentMsg] = useState("");
   const [broadcastSentMsg, setBroadcastSentMsg] = useState("");
 
-  const scopedPlots = useMemo(() => {
-    if (!sarpanchProfile?.district && !sarpanchProfile?.village) return plots;
-    const targetCluster = sarpanchProfile.district && sarpanchProfile.village
-      ? `${sarpanchProfile.district.toLowerCase().replace(/\s+/g, "-")}-${sarpanchProfile.village.toLowerCase().replace(/\s+/g, "-")}`
-      : "";
-    const matched = plots.filter(
-      (p) =>
-        (targetCluster && p.cluster_id === targetCluster) ||
-        (sarpanchProfile.district &&
-          p.district?.toLowerCase() === sarpanchProfile.district.toLowerCase())
-    );
-    return matched.length > 0 ? matched : plots;
-  }, [plots, sarpanchProfile]);
+  // Strictly isolate Sarpanch-managed/community plots from individual farmer self-registrations
+  const scopedPlots = useMemo(
+    () => filterPlotsForSarpanch(plots, sarpanchProfile, accounts),
+    [plots, sarpanchProfile, accounts]
+  );
+
+  const scopedFeedback = useMemo(
+    () => filterFeedbackForPlots(feedbackHistory, scopedPlots),
+    [feedbackHistory, scopedPlots]
+  );
+
+  const scopedClusterIds = useMemo(
+    () => new Set(scopedPlots.map((p) => p.cluster_id).filter(Boolean)),
+    [scopedPlots]
+  );
+
+  const scopedClusterOffsets = useMemo(
+    () => clusterOffsets.filter((c) => scopedClusterIds.has(c.cluster_id)),
+    [clusterOffsets, scopedClusterIds]
+  );
 
   const selectedPlot = scopedPlots.find((p) => p.plot_id === selectedPlotId) || scopedPlots[0];
   const selectedEv = selectedPlot?.evaluation || {};
@@ -139,7 +163,7 @@ export default function SarpanchDashboard({
     return new Set(scopedPlots.map((p) => normalizePhone10(p.phone_number) || p.phone_number)).size;
   }, [scopedPlots]);
 
-  const totalSavingsInr = clusterOffsets.reduce(
+  const totalSavingsInr = scopedClusterOffsets.reduce(
     (sum, c) => sum + Number(c.estimated_savings_inr || 0),
     0
   );
@@ -176,7 +200,12 @@ export default function SarpanchDashboard({
         dialect: "hindi",
         latitude: sarpanchProfile?.latitude ?? 25.3182,
         longitude: sarpanchProfile?.longitude ?? 85.2804,
-        access_type: customPhone.length === 10 ? "individual" : "community_shared",
+        access_type: "community_shared",
+        source_role: "SARPANCH",
+        registered_by_role: "SARPANCH",
+        registration_mode: "PROXY",
+        managed_by_sarpanch: true,
+        sarpanch_phone: normalizePhone10(sarpanchProfile?.phone || ""),
       },
       plots,
       clusterOffsets
@@ -195,8 +224,7 @@ export default function SarpanchDashboard({
 
   const handleRunBroadcastPreview = async () => {
     if (!selectedPlot) return;
-    stopVoicePlayback();
-    setIsPlaying(false);
+    stopAdvisoryAudio();
     setBroadcastSentMsg("");
     setEvaluating(true);
     const deltaLocal =
@@ -214,15 +242,10 @@ export default function SarpanchDashboard({
   };
 
   const handleToggleVoice = (text) => {
-    if (isPlaying) {
-      stopVoicePlayback();
-      setIsPlaying(false);
-      return;
-    }
-    setIsPlaying(true);
-    speakVoiceText(text, {
+    playAdvisoryAudio({
+      id: "sarpanch-broadcast",
+      text,
       dialect,
-      onEnd: () => setIsPlaying(false),
     });
   };
 
@@ -275,17 +298,10 @@ export default function SarpanchDashboard({
   }, [atRiskPlots, summaryLang]);
 
   const handlePlayVillageSummary = () => {
-    if (summaryPlaying) {
-      stopVoicePlayback();
-      setSummaryPlaying(false);
-      return;
-    }
-    stopVoicePlayback();
-    setIsPlaying(false);
-    setSummaryPlaying(true);
-    speakVoiceText(villageSummaryText, {
+    playAdvisoryAudio({
+      id: "sarpanch-summary",
+      text: villageSummaryText,
       dialect: summaryLang === "en" ? "english" : "hindi",
-      onEnd: () => setSummaryPlaying(false),
     });
   };
 
@@ -386,7 +402,7 @@ export default function SarpanchDashboard({
           <button
             type="button"
             onClick={() => {
-              stopVoicePlayback();
+              stopAdvisoryAudio();
               onLogout();
             }}
             aria-label="Log out"
@@ -834,7 +850,7 @@ export default function SarpanchDashboard({
                   Cluster Risk Calibration &amp; Savings Impact
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {clusterOffsets.map((c) => (
+                  {scopedClusterOffsets.map((c) => (
                     <div
                       key={c.cluster_id}
                       className="rounded-xl bg-[#F8FBF9] border border-[#E5E7EB] p-3 flex items-center justify-between"
@@ -927,7 +943,7 @@ export default function SarpanchDashboard({
                     </span>
                     <span className="inline-flex items-center gap-2 shrink-0">
                       <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#DFF2DB]/80 text-[#0F5E2E]">
-                        {feedbackHistory.length} Reports
+                        {scopedFeedback.length} Reports
                       </span>
                       {feedbackOpen ? (
                         <ChevronUp className="w-4 h-4 text-[#475569]" />
@@ -939,7 +955,7 @@ export default function SarpanchDashboard({
 
                   {feedbackOpen && (
                     <div className="p-3.5 sm:p-4 pt-1 border-t border-[#E5E7EB] space-y-2">
-                      {feedbackHistory.map((fb) => (
+                      {scopedFeedback.map((fb) => (
                         <div
                           key={fb.feedback_id}
                           className="rounded-xl bg-[#F8FBF9] border border-[#E5E7EB] p-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm"
@@ -990,7 +1006,7 @@ export default function SarpanchDashboard({
                 <button
                   type="button"
                   onClick={() => {
-                    stopVoicePlayback();
+                    stopAdvisoryAudio();
                     onLogout();
                   }}
                   className="min-h-[44px] px-4 rounded-xl bg-[#FEF2F2] text-[#DC2626] text-xs sm:text-sm font-bold inline-flex items-center gap-2"
@@ -1018,7 +1034,7 @@ export default function SarpanchDashboard({
         aria-label="Sarpanch Dashboard Navigation"
         className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] shadow-[0_-4px_20px_rgba(15,94,46,0.06)] pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="relative max-w-3xl mx-auto grid grid-cols-5 h-16 px-1 sm:px-3">
+        <div className="relative max-w-4xl mx-auto grid grid-cols-5 h-16 px-1 sm:px-3">
           {PRIMARY_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -1030,15 +1046,14 @@ export default function SarpanchDashboard({
                   setActiveTab(item.id);
                   setMoreMenuOpen(false);
                 }}
-                className={`min-h-[48px] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-1 sm:px-2 rounded-xl my-1 text-[11px] sm:text-xs font-bold transition ${
+                className={`min-h-[48px] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 px-1 sm:px-2.5 rounded-xl my-1 text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
                   active
                     ? "bg-[#DFF2DB]/80 text-[#0F5E2E]"
                     : "text-[#475569] hover:text-[#0F2E1A] hover:bg-[#F8FBF9]"
                 }`}
               >
                 <Icon className={`w-5 h-5 sm:w-4 sm:h-4 shrink-0 ${active ? "stroke-[2.4]" : ""}`} />
-                <span className="truncate max-w-full leading-none sm:hidden">{item.shortLabel}</span>
-                <span className="hidden sm:inline truncate leading-none">{item.shortLabel}</span>
+                <span className="truncate max-w-full leading-none">{item.shortLabel}</span>
               </button>
             );
           })}

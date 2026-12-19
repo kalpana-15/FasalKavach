@@ -196,13 +196,29 @@ def _build_mock_dual_advisory(plot: dict, evaluation: dict) -> dict:
             f'<break time="400ms"/>आज यूरिया का छिड़काव न करें और सुबह फसल की जांच ज़रूर करें।</speak>'
         )
     else:
-        display_text = (
-            f"नमस्ते किसान भाइयों। आज रात {village} में {crop_hi} के खेतों में पाला या झुलसा रोग "
-            f"का कोई खतरा नहीं है। मौसम सामान्य रहेगा।"
-        )
+        if dialect == "bhojpuri":
+            display_text = (
+                f"प्रणाम किसान भाई लोग! आज रात {village} ({district}) में {crop_hi} के खेत सुरक्षित बा। "
+                f"आज कवनो सिंचाई या छिड़काव के जरूरत नइखे, मौसम सामान्य रही।"
+            )
+        elif dialect == "maithili":
+            display_text = (
+                f"प्रणाम किसान बंधु सब! आइ राति {village} ({district}) मे {crop_hi} के खेत सुरक्षित अछि। "
+                f"आइ कोनो पटवन वा छिड़कावक जरूरत नहि अछि, मौसम सामान्य रहत।"
+            )
+        elif dialect == "english":
+            display_text = (
+                f"Namaste farmers! Tonight is safe in {village} ({district}) for {crop}. "
+                f"Everything is fine and no irrigation or spraying is needed today."
+            )
+        else:
+            display_text = (
+                f"नमस्ते किसान भाइयों। आज रात {village} ({district}) में {crop_hi} के खेतों में पाला या झुलसा रोग "
+                f"का कोई खतरा नहीं है। आज कुछ करने की जरूरत नहीं है, मौसम सामान्य रहेगा।"
+            )
         polly_script = (
-            f"<speak>नमस्ते किसान भाइयों। आज रात {crop_hi} के खेतों में पाला या झुलसा रोग का कोई खतरा नहीं है। "
-            f'<break time="400ms"/>मौसम सामान्य रहेगा।</speak>'
+            f"<speak>नमस्ते किसान भाइयों। आज रात {village} में {crop_hi} के खेतों में पाला या झुलसा रोग का कोई खतरा नहीं है। "
+            f'<break time="400ms"/>आज कुछ करने की जरूरत नहीं है, मौसम सामान्य रहेगा।</speak>'
         )
 
     return {
@@ -430,7 +446,12 @@ def _get_or_generate_cached_advisory(plot: dict, evaluation: dict, eval_date: st
     return advisory, audio_meta, False, cache_key
 
 
-def build_sms_payload(plot: dict, evaluation: dict, short_audio_url: str) -> dict:
+def build_sms_payload(
+    plot: dict,
+    evaluation: dict,
+    short_audio_url: str,
+    notice_type: str = "STANDARD",
+) -> dict:
     """
     Formats low-bandwidth transactional SMS in English/Hinglish (FASALKAVACH)
     and Devanagari (फसलकवच) using offline-friendly shortlinks (fasalkavach.in/a/{plot_id}).
@@ -486,13 +507,33 @@ def build_sms_payload(plot: dict, evaluation: dict, short_audio_url: str) -> dic
             f"जांच के बाद 1 लिखकर भेजें।"
         )
     else:
-        sms_en = (
-            f"FASALKAVACH [SAFE]: {crop} ({district}) normal tonight "
-            f"(Dew Pt {dew_pt}C). No intervention needed."
-        )
-        sms_hi = (
-            f"फसलकवच [सुरक्षित]: {district} ({village}) - {crop_hi} के लिए आज रात मौसम सामान्य है।"
-        )
+        if notice_type == "ALL_CLEAR":
+            sms_en = (
+                f"FASALKAVACH [ALL CLEAR]: Risk cleared for {crop} ({district}, {village}). "
+                f"Everything is fine; nothing needed today."
+            )
+            sms_hi = (
+                f"फसलकवच [राहत सूचना]: {district} ({village}) - {crop_hi} पर पाला/झुलसा खतरा टल गया है। "
+                f"आज सब ठीक है, किसी सिंचाई या छिड़काव की जरूरत नहीं है।"
+            )
+        elif notice_type == "BASELINE_SAFE":
+            sms_en = (
+                f"FASALKAVACH [SAFE]: {crop} ({district}, {village}) is safe tonight. "
+                f"Nothing needed today; daily 4 PM monitoring is active."
+            )
+            sms_hi = (
+                f"फसलकवच [सुरक्षित]: {district} ({village}) - {crop_hi} आज रात सुरक्षित है। "
+                f"आज कुछ करने की जरूरत नहीं है, रोज़ 4 PM जांच चालू रहेगी।"
+            )
+        else:
+            sms_en = (
+                f"FASALKAVACH [SAFE]: {crop} ({district}) is safe tonight "
+                f"(Dew Pt {dew_pt}C). Everything is fine and nothing needed today."
+            )
+            sms_hi = (
+                f"फसलकवच [सुरक्षित]: {district} ({village}) - {crop_hi} के लिए आज रात सब ठीक है। "
+                f"किसी सिंचाई या छिड़काव की जरूरत नहीं है।"
+            )
 
     dialect = (plot.get("dialect") or "hindi").lower()
     primary_sms = sms_en if dialect == "english" else sms_hi
@@ -577,22 +618,63 @@ def generate_and_dispatch_alert(
     evaluation: dict,
     dispatch_sms: bool = True,
     silent_safe: bool = True,
+    previous_risk_level: str = None,
+    is_baseline: bool = False,
 ) -> dict:
     risk_level = evaluation.get("risk_level", "SAFE")
 
-    # Keep SAFE plots silent during 4:00 PM run (skip Bedrock, Polly, and SNS)
-    if silent_safe and risk_level == "SAFE":
+    # Hybrid SAFE messaging policy:
+    # - Send reassurance SMS on Day 1 baseline registration or All-Clear recovery (Alert -> SAFE)
+    # - Keep ongoing SAFE -> SAFE silent during automated 4 PM runs (no Bedrock/Polly/SNS fatigue)
+    if risk_level == "SAFE":
+        prev_norm = (previous_risk_level or "").strip().upper()
+        if is_baseline:
+            notice_type = "BASELINE_SAFE"
+            should_send_safe = True
+        elif prev_norm in ("CRITICAL_FROST", "BLIGHT_WATCH"):
+            notice_type = "ALL_CLEAR"
+            should_send_safe = True
+        else:
+            notice_type = "QUIET_SAFE"
+            should_send_safe = not silent_safe
+
+        reassurance_advisory = _build_mock_dual_advisory(plot, evaluation)
+        short_url = f"{PUBLIC_AUDIO_BASE_URL}/a/{plot.get('plot_id', 'plot-demo')}"
+        safe_sms = build_sms_payload(plot, evaluation, short_url, notice_type=notice_type)
+
+        if not should_send_safe:
+            return {
+                "plot_id": plot.get("plot_id"),
+                "risk_level": "SAFE",
+                "silent": True,
+                "notice_type": notice_type,
+                "cache_hit": False,
+                "bedrock_called": False,
+                "polly_called": False,
+                "advisory": reassurance_advisory,
+                "audio": {"audio_url": None, "short_audio_url": short_url},
+                "sms": safe_sms,
+                "sns": {"status": "skipped_safe"},
+            }
+
+        phone = plot.get("phone") or plot.get("phone_number") or "+919835011201"
+        sns_result = (
+            _dispatch_sns(phone, safe_sms["primary_sms"])
+            if dispatch_sms
+            else {"status": "skipped"}
+        )
         return {
             "plot_id": plot.get("plot_id"),
             "risk_level": "SAFE",
-            "silent": True,
+            "silent": False,
+            "notice_type": notice_type,
             "cache_hit": False,
             "bedrock_called": False,
             "polly_called": False,
-            "advisory": None,
-            "audio": {"audio_url": None, "short_audio_url": None},
-            "sms": None,
-            "sns": {"status": "skipped_safe"},
+            "advisory": reassurance_advisory,
+            "audio": {"audio_url": None, "short_audio_url": short_url},
+            "sms": safe_sms,
+            "sns": sns_result,
         }
 
     eval_date = _now_ist().strftime("%Y-%m-%d")
