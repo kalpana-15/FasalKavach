@@ -582,7 +582,15 @@ export function evaluateLocalSimulation(plot, deltaLocal, simOverride, allPlots 
   return { evaluation, advisory_dispatch, household_digest };
 }
 
-export async function runRiskEvaluation({ plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets }) {
+export async function runRiskEvaluation({
+  plot,
+  deltaLocal,
+  simulatorOverride,
+  allPlots,
+  clusterOffsets,
+  silentSafe = true,
+  previousRiskLevel,
+}) {
   const remote = await tryFetchBackend(
     "/api/evaluate",
     {
@@ -592,12 +600,32 @@ export async function runRiskEvaluation({ plot, deltaLocal, simulatorOverride, a
         plot_id: plot.plot_id,
         delta_local: deltaLocal,
         simulator_override: simulatorOverride,
+        silent_safe: silentSafe,
+        previous_risk_level: previousRiskLevel ?? plot?.evaluation?.risk_level,
       }),
     },
     22000
   );
   if (remote?.evaluation) return remote;
-  return evaluateLocalSimulation(plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets);
+  const local = evaluateLocalSimulation(plot, deltaLocal, simulatorOverride, allPlots, clusterOffsets);
+  const prevRisk = previousRiskLevel ?? plot?.evaluation?.risk_level;
+  const isAllClear =
+    local.evaluation.risk_level === "SAFE" &&
+    (prevRisk === "CRITICAL_FROST" || prevRisk === "BLIGHT_WATCH");
+  const shouldSendSafe = !silentSafe || isAllClear;
+  return {
+    ...local,
+    advisory_dispatch: {
+      ...local.advisory_dispatch,
+      silent: local.evaluation.risk_level === "SAFE" ? !shouldSendSafe : false,
+      notice_type:
+        local.evaluation.risk_level === "SAFE"
+          ? isAllClear
+            ? "ALL_CLEAR"
+            : "QUIET_SAFE"
+          : "ALERT",
+    },
+  };
 }
 
 export async function registerNewPlot(formData, allPlots, clusterOffsets) {

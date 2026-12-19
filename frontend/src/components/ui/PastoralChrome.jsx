@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowLeft, WifiOff, Download } from "lucide-react";
+import { ArrowLeft, WifiOff } from "lucide-react";
 
 export function ShieldEmblem({ className = "w-11 h-11", variant = "light" }) {
   const isDark = variant === "dark";
@@ -209,9 +209,6 @@ export function PastoralTopBar({
   onBack,
   onGoHome,
   isOnline = true,
-  canInstall = false,
-  isInstalled = false,
-  onPromptInstall,
   rightSlot = null,
 }) {
   const handleHomeClick = () => {
@@ -261,16 +258,6 @@ export function PastoralTopBar({
               <WifiOff className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Offline</span>
             </span>
-          )}
-          {canInstall && !isInstalled && onPromptInstall && (
-            <button
-              type="button"
-              onClick={onPromptInstall}
-              className="min-h-[40px] px-3 rounded-xl bg-[#DFF2DB] hover:bg-[#2E8B57]/20 text-xs font-bold text-[#0F5E2E] inline-flex items-center gap-1 transition"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Install</span>
-            </button>
           )}
           {rightSlot}
         </div>

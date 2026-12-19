@@ -83,6 +83,7 @@ let fallbackTimer = null;
 let keepAliveTimer = null;
 let progressTimer = null;
 let startWatchdogTimer = null;
+let chunkEndWatchdogTimer = null;
 let startDelayTimer = null;
 let cachedVoices = [];
 
@@ -166,6 +167,10 @@ function clearTimers() {
     clearTimeout(startWatchdogTimer);
     startWatchdogTimer = null;
   }
+  if (chunkEndWatchdogTimer) {
+    clearTimeout(chunkEndWatchdogTimer);
+    chunkEndWatchdogTimer = null;
+  }
   if (startDelayTimer) {
     clearTimeout(startDelayTimer);
     startDelayTimer = null;
@@ -243,22 +248,55 @@ const HINDI_FEMALE_NAME_RE =
 const ENGLISH_FEMALE_NAME_RE =
   /(neerja|heera|zira|samantha|hazel|libby|sonia|aria|jenny|ava|emma|female|woman|google\s*uk\s*english\s*female)/i;
 
-function pickBestVoice(voices, isEnglish, { preferLocal = false } = {}) {
-  if (!voices || voices.length === 0) return null;
+function isBraveBrowser() {
+  try {
+    return typeof navigator !== "undefined" && Boolean(navigator.brave);
+  } catch {
+    return false;
+  }
+}
 
-  const pool = preferLocal ? voices.filter((v) => v.localService) : voices;
-  const searchPool = pool.length > 0 ? pool : voices;
+function filterUsableVoices(voices, { preferLocal = false } = {}) {
+  if (!voices || voices.length === 0) return [];
+  let usable = voices;
+  // Brave blocks Google's remote TTS endpoints, causing `Google हिन्दी` / `Google US English`
+  // (localService: false) to hang silently without firing onstart/onend.
+  if (isBraveBrowser()) {
+    const nonGoogleCloud = usable.filter(
+      (v) => v.localService || !/^google\b/i.test(v.name || "")
+    );
+    if (nonGoogleCloud.length > 0) usable = nonGoogleCloud;
+  }
+  if (preferLocal) {
+    const localOnly = usable.filter((v) => v.localService);
+    if (localOnly.length > 0) return localOnly;
+  }
+  return usable;
+}
+
+function pickBestVoice(voices, isEnglish, { preferLocal = false } = {}) {
+  const searchPool = filterUsableVoices(voices, { preferLocal });
+  if (searchPool.length === 0) return null;
+
   const nonMale = searchPool.filter((v) => !MALE_VOICE_RE.test(v.name || ""));
   const candidates = nonMale.length > 0 ? nonMale : searchPool;
 
+  // Prefer localService voices ahead of cloud voices so playback starts reliably offline/in Brave
+  const sortLocalFirst = (arr) =>
+    [...arr].sort((a, b) => Number(Boolean(b.localService)) - Number(Boolean(a.localService)));
+
   if (!isEnglish) {
-    const hiVoices = candidates.filter((v) => {
-      const lang = (v.lang || "").toLowerCase().replace("_", "-");
-      return lang.startsWith("hi") || /hindi|हिन्दी/i.test(v.name || "");
-    });
+    const hiVoices = sortLocalFirst(
+      candidates.filter((v) => {
+        const lang = (v.lang || "").toLowerCase().replace("_", "-");
+        return lang.startsWith("hi") || /hindi|हिन्दी/i.test(v.name || "");
+      })
+    );
     if (hiVoices.length === 0) return null;
 
     return (
+      hiVoices.find((v) => v.localService && HINDI_FEMALE_NAME_RE.test(v.name || "")) ||
+      hiVoices.find((v) => v.localService) ||
       hiVoices.find((v) => HINDI_FEMALE_NAME_RE.test(v.name || "")) ||
       hiVoices.find((v) => (v.lang || "").toLowerCase().replace("_", "-") === "hi-in") ||
       hiVoices[0]
@@ -268,27 +306,44 @@ function pickBestVoice(voices, isEnglish, { preferLocal = false } = {}) {
   const enVoices = candidates.filter((v) =>
     (v.lang || "").toLowerCase().startsWith("en")
   );
-  const enPool = enVoices.length > 0 ? enVoices : candidates;
+  const enPool = sortLocalFirst(enVoices.length > 0 ? enVoices : candidates);
 
   return (
+    enPool.find(
+      (v) =>
+        v.localService &&
+        ENGLISH_FEMALE_NAME_RE.test(v.name || "") &&
+        (v.lang || "").toLowerCase().replace("_", "-") === "en-in"
+    ) ||
+    enPool.find((v) => v.localService && /neerja|heera|zira|hazel|samantha/i.test(v.name || "")) ||
+    enPool.find((v) => v.localService && ENGLISH_FEMALE_NAME_RE.test(v.name || "")) ||
     enPool.find(
       (v) =>
         ENGLISH_FEMALE_NAME_RE.test(v.name || "") &&
         (v.lang || "").toLowerCase().replace("_", "-") === "en-in"
     ) ||
-    enPool.find((v) => /neerja|heera/i.test(v.name || "")) ||
-    enPool.find((v) => (v.lang || "").toLowerCase().replace("_", "-") === "en-in") ||
     enPool.find((v) => ENGLISH_FEMALE_NAME_RE.test(v.name || "")) ||
+    enPool.find((v) => v.localService) ||
     enPool[0] ||
     null
   );
 }
 
-function splitIntoSpeakableChunks(text) {
-  const cleaned = String(text || "")
+function normalizeForSpeech(text, { isPhonetic = false } = {}) {
+  let cleaned = String(text || "")
     .replace(/<[^>]+>/g, " ")
+    .replace(/[•·]/g, ", ")
+    .replace(/[—–]/g, ", ")
+    .replace(/~(\d)/g, "$1")
+    .replace(/°\s*C\b/gi, isPhonetic ? " degrees Celsius" : " डिग्री सेल्सियस")
+    .replace(/\bkm\/h\b/gi, isPhonetic ? " kilometers per hour" : " किलोमीटर प्रति घंटा")
     .replace(/\s+/g, " ")
     .trim();
+  return cleaned;
+}
+
+function splitIntoSpeakableChunks(text) {
+  const cleaned = String(text || "").replace(/\s+/g, " ").trim();
   if (!cleaned) return [];
 
   const parts = cleaned
@@ -333,12 +388,13 @@ function speakWithWebSpeech({
     const hiVoice = pickBestVoice(voices, false, { preferLocal });
     const enVoice = pickBestVoice(voices, true, { preferLocal });
 
-    // On desktop Windows/macOS, if voices are loaded and no Hindi female/Hindi voice exists,
-    // immediately use phonetic Hinglish + Female English voice instead of silent Devanagari skip.
+    // If voices loaded and no usable Hindi voice exists (e.g. Windows without Hindi pack or Brave blocking Google TTS),
+    // immediately speak phonetic Hinglish with a local female English voice synchronously in the click handler.
     const usePhonetic =
       forcePhonetic || (!isEnglish && voices.length > 0 && !hiVoice);
 
-    const spokenText = usePhonetic ? devanagariToPhonetic(text) : text;
+    const prepared = normalizeForSpeech(text, { isPhonetic: isEnglish || usePhonetic });
+    const spokenText = usePhonetic ? devanagariToPhonetic(prepared) : prepared;
     const chunks = splitIntoSpeakableChunks(spokenText);
 
     if (chunks.length === 0) {
@@ -390,15 +446,12 @@ function speakWithWebSpeech({
         }
       }
       if (!preferLocal) {
-        // First retry local Female Hindi voice (e.g. Kalpana), or local Female English phonetic
-        startDelayTimer = setTimeout(() => {
-          launchStage({ forcePhonetic: !isEnglish && !pickBestVoice(refreshVoices(), false, { preferLocal: true }), preferLocal: true });
-        }, 70);
+        launchStage({
+          forcePhonetic: !isEnglish && !pickBestVoice(refreshVoices(), false, { preferLocal: true }),
+          preferLocal: true,
+        });
       } else if (!usePhonetic && !isEnglish) {
-        // Final retry with local Female English phonetic Hinglish
-        startDelayTimer = setTimeout(() => {
-          launchStage({ forcePhonetic: true, preferLocal: true });
-        }, 70);
+        launchStage({ forcePhonetic: true, preferLocal: true });
       } else {
         stopAdvisoryAudio();
         onEnd?.();
@@ -419,7 +472,7 @@ function speakWithWebSpeech({
         isEnglish || usePhonetic
           ? pickBestVoice(latestVoices, true, { preferLocal })
           : pickBestVoice(latestVoices, false, { preferLocal });
-      const targetLang = isEnglish || usePhonetic ? "en-IN" : "hi-IN";
+      const targetLang = targetVoice?.lang || (isEnglish || usePhonetic ? "en-IN" : "hi-IN");
 
       const chunkText = chunks[index];
       const utterance = new SpeechSynthesisUtterance(chunkText);
@@ -437,12 +490,21 @@ function speakWithWebSpeech({
       let started = false;
 
       if (startWatchdogTimer) clearTimeout(startWatchdogTimer);
+      if (chunkEndWatchdogTimer) clearTimeout(chunkEndWatchdogTimer);
+
       if (index === 0) {
         startWatchdogTimer = setTimeout(() => {
           if (playbackSessionId !== sessionId || started) return;
           triggerDesktopFallback();
-        }, 1500);
+        }, 1200);
       }
+
+      // Safety timeout in case the browser speech engine drops `onend`
+      const maxChunkMs = Math.max(9000, chunkText.length * 220);
+      chunkEndWatchdogTimer = setTimeout(() => {
+        if (playbackSessionId !== sessionId) return;
+        speakChunkAt(index + 1);
+      }, maxChunkMs);
 
       utterance.onstart = () => {
         started = true;
@@ -456,6 +518,10 @@ function speakWithWebSpeech({
         if (startWatchdogTimer) {
           clearTimeout(startWatchdogTimer);
           startWatchdogTimer = null;
+        }
+        if (chunkEndWatchdogTimer) {
+          clearTimeout(chunkEndWatchdogTimer);
+          chunkEndWatchdogTimer = null;
         }
         if (playbackSessionId !== sessionId) return;
 
@@ -476,6 +542,10 @@ function speakWithWebSpeech({
         if (startWatchdogTimer) {
           clearTimeout(startWatchdogTimer);
           startWatchdogTimer = null;
+        }
+        if (chunkEndWatchdogTimer) {
+          clearTimeout(chunkEndWatchdogTimer);
+          chunkEndWatchdogTimer = null;
         }
         if (playbackSessionId !== sessionId) return;
         if (index === 0 && (!preferLocal || (!usePhonetic && !isEnglish))) {
@@ -506,7 +576,7 @@ function speakWithWebSpeech({
   if (needCancelDelay) {
     startDelayTimer = setTimeout(() => {
       launchStage();
-    }, 75);
+    }, 35);
   } else {
     launchStage();
   }

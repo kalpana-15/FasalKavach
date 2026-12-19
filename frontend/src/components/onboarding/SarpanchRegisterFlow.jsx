@@ -487,7 +487,7 @@ export default function SarpanchRegisterFlow({
                       setOtpCode(e.target.value.replace(/\D/g, ""));
                       setOtpVerified(false);
                     }}
-                    placeholder="Enter 4-digit OTP"
+                    placeholder="Enter 6-digit OTP"
                     className="flex-1 min-h-[48px] rounded-xl border border-[#E5E7EB] bg-[#F8FBF9] px-4 text-base font-bold tracking-widest text-[#0F2E1A] focus:outline-none focus:ring-2 focus:ring-[#2E8B57]"
                   />
                   <button

@@ -25,6 +25,7 @@ import {
 import { usePWA } from "./pwa/usePWA";
 import { clearAuthToken, fetchDashboardState } from "./services/api";
 import { normalizePhone10, parseRoute } from "./utils/routing";
+import { dedupePlotsById, filterPlotsForSarpanch } from "./utils/plotScope";
 import { stopVoicePlayback } from "./utils/voice";
 
 const STORAGE_KEY = "fasalkavach_pwa_state_v2";
@@ -53,7 +54,7 @@ export default function App() {
 
   const [plots, setPlots] = useState(() =>
     Array.isArray(persisted?.plots) && persisted.plots.length > 0
-      ? persisted.plots
+      ? dedupePlotsById(persisted.plots)
       : INITIAL_MOCK_PLOTS
   );
   const [clusterOffsets, setClusterOffsets] = useState(
@@ -108,7 +109,7 @@ export default function App() {
     setPlots((prev) => {
       const remoteIds = new Set(remote.plots.map((p) => p.plot_id));
       const localUnsynced = prev.filter((p) => !remoteIds.has(p.plot_id) && String(p.plot_id).startsWith("plot-local-"));
-      return [...localUnsynced, ...remote.plots];
+      return dedupePlotsById([...localUnsynced, ...remote.plots]);
     });
     if (Array.isArray(remote.cluster_offsets) && remote.cluster_offsets.length > 0) {
       setClusterOffsets(remote.cluster_offsets);
@@ -249,7 +250,7 @@ export default function App() {
 
   const addPlotsToState = useCallback((newPlots) => {
     const list = Array.isArray(newPlots) ? newPlots : [newPlots];
-    setPlots((prev) => [...list, ...prev]);
+    setPlots((prev) => dedupePlotsById([...list, ...prev]));
     setClusterOffsets((prev) => {
       const next = [...prev];
       list.forEach((np) => {
@@ -315,6 +316,7 @@ export default function App() {
 
   const activePhone = routePhone || farmerPhone;
   const activeAccountMeta = accounts[normalizePhone10(activePhone)] || null;
+  const sarpanchPlots = filterPlotsForSarpanch(plots, sarpanchProfile, accounts);
   const selectedPlot = plots.find((p) => p.plot_id === selectedPlotId) || plots[0];
 
   return (
@@ -447,10 +449,11 @@ export default function App() {
 
       {screen === "sarpanch-dashboard" && (
         <SarpanchDashboard
-          plots={plots}
+          plots={sarpanchPlots}
           clusterOffsets={clusterOffsets}
           feedbackHistory={feedbackHistory}
           checklistsByPlot={checklistsByPlot}
+          accounts={accounts}
           sarpanchProfile={sarpanchProfile}
           selectedPlotId={selectedPlotId}
           onSelectPlot={setSelectedPlotId}

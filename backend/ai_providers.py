@@ -310,11 +310,27 @@ def synthesize_gemini_tts(plain_text: str, dialect: str = "hindi") -> tuple[byte
 
     d = (dialect or "hindi").lower()
     style_prefix = {
-        "bhojpuri": "Speak warmly and naturally in authentic rural Bhojpuri tone and pronunciation: ",
-        "maithili": "Speak warmly and naturally in authentic Maithili tone and pronunciation: ",
-        "english": "Speak clearly and warmly in a natural Indian English tone: ",
-        "hindi": "Speak warmly and clearly in natural Hindi: ",
-    }.get(d, "Speak warmly and clearly in natural Hindi: ")
+        "bhojpuri": (
+            "Read the following advisory aloud in a warm, realistic, natural native Bihar Bhojpuri "
+            "speaking voice with authentic Bhojpuri accent, rhythm, and pronunciation (do not neutralize into standard Hindi): "
+        ),
+        "maithili": (
+            "Read the following advisory aloud in a warm, realistic, natural native Mithila Maithili "
+            "speaking voice with authentic Maithili accent, cadence, and pronunciation (do not neutralize into standard Hindi): "
+        ),
+        "english": (
+            "Read the following advisory aloud in a warm, clear, realistic Indian English voice "
+            "with natural conversational pacing: "
+        ),
+        "hindi": (
+            "Read the following advisory aloud in a warm, clear, realistic North Indian Hindi voice "
+            "with natural conversational pauses: "
+        ),
+    }.get(
+        d,
+        "Read the following advisory aloud in a warm, clear, realistic North Indian Hindi voice "
+        "with natural conversational pauses: ",
+    )
 
     tts_env = _clean_env("GEMINI_TTS_MODEL")
     tts_candidates = []

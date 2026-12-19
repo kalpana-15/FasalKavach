@@ -327,7 +327,10 @@ def answer_fasal_salah_chat(plot: dict, evaluation: dict, messages: list, langua
         )
         system_prompt = (
             "You are FasalKavach (Fasal Salah), a hyperlocal crop advisor for Indian smallholder farmers. "
-            f"Respond concisely in 2 sentences in {lang} dialect. "
+            f"Respond concisely in 2 natural sentences STRICTLY in {lang} "
+            "(authentic Bihar Bhojpuri Devanagari for bhojpuri — do not reply in plain Hindi; "
+            "authentic Mithila Maithili Devanagari for maithili — do not reply in plain Hindi; "
+            "clear Hindi Devanagari for hindi; natural Indian English for english). "
             f"Plot telemetry: crop={plot.get('crop_type')}, stage={plot.get('growth_stage')}, "
             f"village={plot.get('village')}, risk={evaluation.get('risk_level')}, "
             f"min_temp={evaluation.get('adjusted_t_min')}C, humidity={evaluation.get('relative_humidity_pct')}%, "
@@ -432,7 +435,10 @@ def transcribe_and_answer_audio(
     if not MOCK_AWS and audio_bytes:
         system_prompt = (
             "You are FasalKavach (Fasal Salah), a hyperlocal crop advisor for Indian smallholder farmers. "
-            f"Transcribe the farmer's voice audio accurately and reply concisely in 2 helpful sentences in {lang} dialect. "
+            f"Transcribe the farmer's voice audio accurately and reply concisely in 2 helpful sentences STRICTLY in {lang} "
+            "(authentic Bihar Bhojpuri Devanagari for bhojpuri — do not reply in plain Hindi; "
+            "authentic Mithila Maithili Devanagari for maithili — do not reply in plain Hindi; "
+            "clear Hindi Devanagari for hindi; natural Indian English for english). "
             f"Plot telemetry: crop={active_plot.get('crop_type', 'Potato')}, "
             f"stage={active_plot.get('growth_stage', 'Vegetative')}, "
             f"village={active_plot.get('village', 'your village')}, "
