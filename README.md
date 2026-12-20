@@ -1,21 +1,68 @@
 # FasalKavach (फसलकवच)
+
 **Hyperlocal Microclimate Frost (*Pala*) & Late Blight Early-Warning System for Smallholder Winter Farmers**
 
-Built for **AWS Winter Hacks** — translating hyperlocal coordinate-level weather telemetry into pre-sunset (4:00 PM IST) vernacular voice notes (Amazon Polly `Kajal`) and low-bandwidth SMS alerts (Amazon SNS) for potato, mustard, tomato, and pea farmers across North India (Bihar & UP).
+Built for **AWS Winter Hacks**, **FasalKavach** delivers pre-sunset (**4:00 PM IST**) risk warnings and next-morning (**7:00 AM IST**) calibration feedback in **Hindi, Bhojpuri, Maithili, and English** — combining realistic neural voice advisories, consolidated SMS digests, multimodal leaf triage, and a voice-first crop advisory chat inside an installable Progressive Web App (PWA).
+
+- **Live Web App (AWS Amplify):** https://fasalkavach.amplify.app
+- **Admin Console:** https://fasalkavach.amplify.app/?admin
+- **Backend API (AWS API Gateway, `ap-south-1`):** `https://qkisf0b2x3.execute-api.ap-south-1.amazonaws.com`
 
 ---
 
-## Architecture & AWS Tech Stack (`ap-south-1` Mumbai)
+## Why FasalKavach?
+
+Smallholder farmers growing **Potato, Mustard, Tomato, and Peas** across North India (Bihar, UP, and surrounding belts) often lose crops overnight to **radiative frost (*pala*)** and **late blight**. Generic district-level weather apps arrive too late, assume English literacy, and ignore village-level microclimates.
+
+**FasalKavach solves this with a closed-loop daily pipeline:**
+1. **4:00 PM IST Automated Evaluation:** EventBridge wakes AWS Lambda to score every registered plot using hourly forecasts + the village cluster's calibrated temperature offset (`delta_local`).
+2. **Pre-Sunset Actionable Alerts:** Farmers receive consolidated SMS digests and realistic voice notes in their chosen language **before dark**, so they can act in time (e.g., light evening irrigation before 7 PM).
+3. **7:00 AM IST Ground-Truth Loop:** One tap (*Frost Seen* / *Crop Safe*) updates `delta_local` per village cluster to continuously sharpen tomorrow's forecast and reduce false-positive fatigue.
+
+---
+
+## Key Features
+
+### Three Role-Based Dashboards (OTP + JWT RBAC)
+- **Farmer Dashboard:** Live plot risk card, natural voice advisory player (**Listen** button via `/api/tts`), preparedness checklist, **Fasal Salah** voice/text chat, **Leaf Photo Check**, **Profile & Settings** with **Edit Plot** & **Delete Plot**, and offline-ready PWA caching.
+- **Sarpanch (Community Leader) Dashboard:** Multi-farmer village oversight, quick farmer registration, 6-digit OTP verification, **Edit / Delete** on every farmer plot card, broadcast preview, and village summary alerts.
+- **Admin Console (`/?admin`):** Interactive **Risk Map** with cluster offset controls, **4:00 PM Weather Simulator**, searchable/filterable/sortable **Farmers** directory (filter by District, Crop, Language, Risk), consolidated phone digest preview, and **Edit / Delete Plot** from both the map strip and directory table.
+
+### Regional Voice, AI & Multimodal Capabilities
+- **4 Languages:** Hindi (`हिंदी`), Bhojpuri (`भोजपुरी`), Maithili (`मैथिली`), and English.
+- **On-Demand Neural Voice (`POST /api/tts`):** Realistic human-sounding speech generated via **Google Gemini TTS** (native regional accent prompts) → **Microsoft Edge Neural TTS** (`hi-IN-SwaraNeural` / `en-IN-NeerjaNeural`) → **gTTS** fallback, with in-memory & client-side caching.
+- **Voice-Enabled Fasal Salah Chat (`POST /api/chat`, `POST /api/chat-audio`):** Accepts base64-encoded recorded audio from mobile/desktop browsers for regional voice Q&A without multipart corruption.
+- **Multimodal Leaf Photo Check (`POST /api/leaf-triage`):** Client-side image compression (`<= 1024px` JPEG) analyzed by Gemini Vision to return real observed symptoms and regional audio guidance — safely returning `UNRECOGNIZED` for non-leaf images instead of false positives.
+- **Real SMS OTP & Alerts:** Supports **TextBee** Android SIM SMS gateway (zero DLT setup on free tier) with automatic fallback to Twilio, Telegram, or Amazon SNS, and strict production OTP handling (`OTP_FALLBACK_ECHO=false`).
+
+---
+
+## Architecture & Tech Stack (`ap-south-1` Mumbai)
 
 | Layer | Service / Technology | Purpose |
 |---|---|---|
-| **Frontend Dashboard** | React 18 + Vite + Tailwind CSS + Lucide + Leaflet | High-contrast village risk map, telemetry split card, 4:00 PM Weather Simulator, Calibration Log, Leaf Triage |
-| **Compute & API** | AWS Lambda (Python 3.12) + API Gateway / Function URLs | Microclimate scoring, Bedrock translation, Polly synthesis, ground-truth calibration |
-| **Scheduler** | Amazon EventBridge | Daily automated evaluation at 4:00 PM IST (`10:30 UTC`) |
-| **Weather & Geo** | Open-Meteo Forecast API + India Postal PIN + Nominatim + `blockCentroids.json` | Hourly `temperature_2m`, `dew_point_2m`, `relative_humidity_2m`, `wind_speed_10m`, `cloud_cover` |
-| **Generative AI** | Amazon Bedrock (`apac.amazon.nova-lite-v1:0` / `global.anthropic.claude-haiku-4-5-20251001-v1:0`) | Dual-output Hindi/Bhojpuri/Maithili advisory (`display_text` + phonetic `polly_script`) & Bedrock Vision leaf triage |
-| **Voice & Storage** | Amazon Polly (`Kajal`, Neural `hi-IN`) + Amazon S3 (`fasalkavach-voice-advisories`) | 22.05kHz MP3 voice advisories with `<break time="400ms"/>` SSML pacing |
-| **Database & Alerts** | Amazon DynamoDB + Amazon SNS | `FasalKavach_Plots`, `FasalKavach_RiskLogs`, `FasalKavach_ClusterOffsets` + Transactional SMS (`FASALKAVACH` / `फसलकवच`) |
+| **Frontend PWA** | React 18, Vite, Tailwind CSS, Leaflet, Lucide | Mobile-first shared-phone PWA hosted on **AWS Amplify** over HTTPS |
+| **API Layer** | Amazon API Gateway (HTTP API v2) | REST routes for `/api/plots`, `/api/auth/*`, `/api/evaluate`, `/api/feedback`, `/api/tts`, `/api/chat*`, `/api/leaf-triage`, and `/a/{plot_id}` short audio links |
+| **Compute** | AWS Lambda (Python 3.12) via AWS SAM | Microclimate risk engine, auth/RBAC, AI routing, TTS synthesis, alert dispatch |
+| **Scheduler** | Amazon EventBridge (`cron(30 10 * * ? *)`) | Automated daily **4:00 PM IST** risk evaluation batch |
+| **Database** | Amazon DynamoDB (6 tables) | `Plots` (with `phone-index`), `RiskLogs`, `ClusterOffsets`, `Users`, `Otps`, `Feedback` |
+| **Object Storage** | Amazon S3 (`fasalkavach-voice-kalpana-2026`) | Caches generated advisory audio files (`advisories/cache-v2/`) for instant low-cost replay |
+| **AI & Vision** | Google Gemini API (Flash auto-discovery) / Amazon Bedrock | Regional advisory generation, Fasal Salah chat, leaf image triage, voice transcription |
+| **Voice TTS** | Gemini TTS / Edge Neural TTS / BHASHINI / Polly / gTTS | Natural-sounding regional voice playback & cached alert audio |
+| **SMS Delivery** | TextBee Android SIM Gateway / Twilio / Telegram / Amazon SNS | Real OTP verification & consolidated household/village SMS digests |
+| **Weather & Geo** | Open-Meteo API + Postal PIN + Nominatim + `blockCentroids.json` | Hourly temperature, dew point, humidity, wind, cloud cover & rural PIN fallback |
+
+---
+
+## Agronomic Risk Engine & Edge Cases
+
+1. **Radiative Frost (*Pala*) Scoring:** Evaluates overnight cooling windows (`12:00 AM – 5:00 AM IST`), applying the cluster's calibrated `delta_local` offset against dew-point depression, adjusted minimum temperature, wind speed, and cloud cover.
+2. **Late Blight Watch:** Tracks consecutive high-humidity (`RH >= 90%`) hours in the fungal-friendly temperature band (`8°C – 18°C`).
+3. **Frost + Blight Conflict Resolution:** Prioritizes `CRITICAL_FROST` mitigation (evening light irrigation before 7 PM) while adding a morning caution against urea/excess spraying.
+4. **Shared-Phone Alert Grouping:** Consolidates multiple plots registered under one household or village phone number into a single SMS digest plus a 1-tap WhatsApp broadcast link.
+5. **Unmapped Rural PIN Fallback:** Falls back to `blockCentroids.json` with an interactive drag-and-drop map pin during plot registration.
+6. **Alert-Fatigue Calibration:** Updates `delta_local` after repeated `"Crop Safe"` ground-truth reports from farmers.
+7. **Full Plot CRUD with RBAC:** Supports **Create, Read, Update (`PUT`/`PATCH`), and Delete (`DELETE /api/plots/{plot_id}`)** across Farmer, Sarpanch, and Admin roles with proper authorization checks.
 
 ---
 
@@ -24,82 +71,94 @@ Built for **AWS Winter Hacks** — translating hyperlocal coordinate-level weath
 ```text
 FasalKavach/
 ├── README.md
-├── .gitignore
-├── frontend/
-│   ├── package.json
-│   ├── .env.example
-│   ├── index.html
-│   └── src/
-│       ├── App.jsx
-│       ├── services/api.js
-│       ├── data/
-│       │   ├── mockPlots.js
-│       │   └── blockCentroids.json
-│       └── components/
-│           ├── RiskMap.jsx
-│           ├── PlotTelemetryCard.jsx
-│           ├── OnboardingForm.jsx
-│           ├── WeatherSimulator.jsx
-│           ├── CalibrationLog.jsx
-│           └── LeafTriageModal.jsx
-└── backend/
-    ├── requirements.txt
-    ├── dynamodb_schemas.json
-    ├── seed_data.py
-    ├── evaluate_frost_risk.py
-    ├── send_voice_alert.py
-    ├── log_farmer_feedback.py
-    ├── analyze_leaf_photo.py
-    └── local_server.py
+├── backend/
+│   ├── template.yaml               # AWS SAM infrastructure (Lambda, API Gateway, DynamoDB, S3, EventBridge)
+│   ├── api_handler.py              # Unified HTTP API Lambda router
+│   ├── local_server.py             # Local HTTP API bridge for offline/dev testing
+│   ├── evaluate_frost_risk.py      # Risk engine, 4 PM batch, plot CRUD (create/update/delete)
+│   ├── send_voice_alert.py         # Advisory generation, S3 caching, SMS & voice dispatch
+│   ├── ai_providers.py             # Gemini AI/Vision/TTS, Edge Neural TTS, gTTS, TextBee/Twilio/Telegram
+│   ├── chat_advisor.py             # Fasal Salah text & audio chat
+│   ├── analyze_leaf_photo.py       # Multimodal leaf disease triage
+│   ├── log_farmer_feedback.py      # 7 AM ground-truth calibration loop (delta_local)
+│   ├── auth.py                     # 3-role OTP authentication, JWT, RBAC scoping
+│   ├── seed_data.py                # Seeds sample plots and accounts
+│   ├── requirements.txt
+│   └── tests/
+│       └── test_backend.py         # Pytest suite (10 passing tests)
+└── frontend/
+    ├── index.html
+    ├── package.json
+    ├── vite.config.js
+    ├── public/
+    │   └── sw.js                   # Service worker (offline shell & tile caching)
+    └── src/
+        ├── App.jsx                 # App state, routing & ChunkErrorBoundary
+        ├── services/api.js         # API client with offline local fallback
+        ├── utils/
+        │   ├── audioPlayer.js      # Pre-generated URL -> /api/tts neural audio -> Web Speech fallback
+        │   ├── routing.js          # Clean paths + /?admin, /?login, /?register shortcuts
+        │   └── plotScope.js        # Role-based plot scoping helpers
+        ├── data/
+        │   ├── mockPlots.js
+        │   └── blockCentroids.json
+        └── components/
+            ├── EditPlotModal.jsx           # Shared Edit & 2-step Delete modal
+            ├── LeafTriageModal.jsx         # Camera/upload leaf check + audio output
+            ├── RiskMap.jsx                 # Interactive Leaflet village risk map
+            ├── WeatherSimulator.jsx        # 4:00 PM evaluation simulator
+            ├── admin/AdminConsole.jsx      # Admin dashboard + searchable Farmers directory
+            ├── sarpanch/SarpanchDashboard.jsx
+            ├── farmer/FarmerDashboard.jsx
+            ├── farmer/FasalSalahChat.jsx
+            └── onboarding/
+                ├── SplashScreen.jsx
+                ├── FarmerAccessScreen.jsx
+                ├── FarmerRegisterFlow.jsx
+                ├── SarpanchRegisterFlow.jsx
+                └── PhoneLoginScreen.jsx
 ```
 
 ---
 
-## Agronomic Risk Engine & Edge Cases Implemented
+## Local Development & Testing
 
-1. **Radiative Frost (*Pala*) Model**: Evaluates peak cooling hours (`12:00 AM – 5:00 AM IST`), applying the village cluster calibration offset (`delta_local`) and checking Dew-Point Depression ($\Delta T = T_{min} - T_d \le 2.5^\circ\text{C}$), adjusted $T_{min} \le 4^\circ\text{C}$, wind $< 5\text{ km/h}$, and cloud cover $< 30\%$.
-2. **Late Blight Model**: Tracks consecutive overnight/morning hours with $\text{RH} \ge 90\%$ and $8^\circ\text{C} \le T \le 18^\circ\text{C}$.
-3. **Frost + Blight Same-Night Conflict**: Prioritizes `CRITICAL_FROST` first (evening light irrigation before 7 PM) while appending a morning caution against urea/excess spraying.
-4. **Shared Household / Village Phone Grouping**: Groups 4:00 PM IST alerts by `phone_number` into one consolidated digest SMS per household plus a 1-tap `wa.me` WhatsApp volunteer broadcast link.
-5. **Unmapped Rural PIN Fallback**: Falls back to `blockCentroids.json` when Postal PIN / Nominatim lookups fail and allows interactive map pin adjustment.
-6. **False-Positive Alert Fatigue**: `log_farmer_feedback.py` adjusts `delta_local` per village cluster after repeated `"Crop Safe"` reports.
-7. **Dialect Readability vs. Polly Pronunciation**: Bedrock generates both natural `display_text` (Hindi / Bhojpuri / Maithili) and phonetic Devanagari `polly_script` with `<break time="400ms"/>` SSML pauses.
-
----
-
-## Running Locally (`MOCK_AWS=true`)
-
-### 1. Test the Backend Engine & Optional Local API Bridge
-```bash
-cd FasalKavach/backend
+### 1. Backend Tests & Local Server
+```powershell
+cd backend
 pip install -r requirements.txt
-python evaluate_frost_risk.py
-```
-
-To run the local HTTP API server (optional — frontend also works standalone with built-in mock fallback):
-```bash
+python -m pytest -v
 python local_server.py
 ```
 
-### 2. Run the Frontend Dashboard
-```bash
-cd FasalKavach/frontend
+### 2. Frontend PWA
+```powershell
+cd frontend
 npm install
 npm run dev
 ```
-Open the Vite URL (default `http://localhost:5173`).
+Open `http://localhost:5173` (or `/?admin`, `/?login`, `/?register`).
+
+Production build check:
+```powershell
+cd frontend
+npm run build
+```
 
 ---
 
-## Switching to Live AWS (`ap-south-1`)
+## Deployment
 
-Set the environment variables below before deploying to AWS Lambda or running locally with AWS credentials configured:
-
-```bash
-export MOCK_AWS=false
-export AWS_REGION=ap-south-1
-export S3_VOICE_BUCKET=fasalkavach-voice-advisories
-export BEDROCK_MODEL_ID=apac.amazon.nova-lite-v1:0
+### Backend (AWS SAM — `ap-south-1`)
+```powershell
+cd backend
+sam build
+sam deploy
 ```
+Configure secrets/keys via SAM parameters (never commit keys to Git): `GeminiApiKey`, `TextbeeApiKey`, `TextbeeDeviceId`, `JwtSecret`, `VoiceBucketName`, `PublicAudioBaseUrl`, `SendSafeDailySms`, and `OtpFallbackEcho="false"`.
 
-Create the DynamoDB tables from `backend/dynamodb_schemas.json` and run `python backend/seed_data.py` with `MOCK_AWS=false` to populate sample plots.
+### Frontend (AWS Amplify Hosting)
+Connected directly to the repository with root directory `frontend`. Configure these environment variables in Amplify:
+- `VITE_API_BASE_URL` = your API Gateway endpoint
+- `VITE_MOCK_AWS` = `false`
+- `VITE_APP_NAME` = `FasalKavach`
