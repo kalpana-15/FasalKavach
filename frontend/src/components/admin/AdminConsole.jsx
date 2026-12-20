@@ -264,10 +264,10 @@ export default function AdminConsole({
               </span>
             </div>
             <a
-              href="/login"
+              href="/?login"
               className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold transition shrink-0"
             >
-              Sign in at /login
+              Sign in with OTP
             </a>
           </div>
         )}

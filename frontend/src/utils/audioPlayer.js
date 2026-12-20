@@ -582,11 +582,112 @@ function speakWithWebSpeech({
   }
 }
 
+const neuralTtsCache = new Map();
+
+function base64ToObjectUrl(b64, contentType = "audio/wav") {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return URL.createObjectURL(new Blob([bytes], { type: contentType }));
+}
+
+async function fetchBackendNeuralAudioUrl(text, dialect = "hindi") {
+  const apiBase = (
+    (typeof import.meta !== "undefined" && import.meta.env && import.meta.env.VITE_API_BASE_URL) ||
+    ""
+  ).replace(/\/+$/, "");
+  if (!apiBase) return "";
+  const normDialect = String(dialect || "hindi").toLowerCase();
+  const key = `${normDialect}::${text}`;
+  if (neuralTtsCache.has(key)) return neuralTtsCache.get(key);
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 14000) : null;
+  try {
+    const resp = await fetch(`${apiBase}/api/tts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, dialect: normDialect }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!resp.ok) return "";
+    const data = await resp.json();
+    if (!data?.audio_base64) return "";
+    const url = base64ToObjectUrl(data.audio_base64, data.content_type || "audio/wav");
+    if (neuralTtsCache.size > 30) {
+      const oldestKey = neuralTtsCache.keys().next().value;
+      const oldestUrl = neuralTtsCache.get(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      neuralTtsCache.delete(oldestKey);
+    }
+    neuralTtsCache.set(key, url);
+    return url;
+  } catch {
+    return "";
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
+function playHtml5AudioUrl({
+  url,
+  sessionId,
+  id,
+  onEnd,
+  onStatus,
+  onProgress,
+  onFallback,
+}) {
+  try {
+    const audio = new Audio(url);
+    activeAudioEl = audio;
+
+    setAudioState({
+      activeId: id,
+      isPlaying: true,
+      mode: "audio",
+      progress: 2,
+      message: "",
+    });
+    onStatus?.({ mode: "audio", message: "" });
+
+    audio.ontimeupdate = () => {
+      if (playbackSessionId !== sessionId) return;
+      if (audio.duration && Number.isFinite(audio.duration)) {
+        const pct = Math.round((audio.currentTime / audio.duration) * 100);
+        setAudioState({ progress: pct });
+        onProgress?.(pct);
+      }
+    };
+
+    audio.onended = () => {
+      if (playbackSessionId !== sessionId) return;
+      onProgress?.(100);
+      stopAdvisoryAudio();
+      onEnd?.();
+    };
+
+    audio.onerror = onFallback;
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(onFallback);
+    }
+    return true;
+  } catch {
+    onFallback();
+    return false;
+  }
+}
+
 /**
- * Dual-engine global audio playback helper.
+ * Triple-engine global audio playback helper.
  * 1. Stops any currently playing audio globally.
  * 2. Uses HTML5 Audio when a real reachable audio URL is provided.
- * 3. Falls back seamlessly to Web Speech API (rate = 0.92) if URL is missing, mock, or errors.
+ * 3. Otherwise requests realistic human neural TTS from backend /api/tts (Gemini / Edge Neural).
+ * 4. Falls back seamlessly to Web Speech API (rate = 0.92) if offline or backend TTS fails.
  */
 export function playAdvisoryAudio({
   id = "default",
@@ -611,69 +712,40 @@ export function playAdvisoryAudio({
   const cleanText = String(text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   const tryUrl = isRealReachableAudioUrl(audioUrl, mockAudio);
 
-  if (tryUrl && typeof Audio !== "undefined") {
-    try {
-      const audio = new Audio(audioUrl);
-      activeAudioEl = audio;
-
-      setAudioState({
+  const fallbackToSpeech = () => {
+    if (playbackSessionId !== sessionId) return;
+    activeAudioEl = null;
+    if (cleanText) {
+      speakWithWebSpeech({
+        sessionId,
         activeId: id,
-        isPlaying: true,
-        mode: "audio",
-        progress: 2,
-        message: "",
+        text: cleanText,
+        dialect,
+        needCancelDelay: cancelledPriorSpeech,
+        onEnd,
+        onStatus,
+        onProgress,
       });
-      onStatus?.({ mode: "audio", message: "" });
-
-      const fallbackToSpeech = () => {
-        if (playbackSessionId !== sessionId) return;
-        activeAudioEl = null;
-        if (cleanText) {
-          speakWithWebSpeech({
-            sessionId,
-            activeId: id,
-            text: cleanText,
-            dialect,
-            needCancelDelay: cancelledPriorSpeech,
-            onEnd,
-            onStatus,
-            onProgress,
-          });
-        } else {
-          const msg = "Audio playback is unavailable right now.";
-          stopAdvisoryAudio();
-          setAudioState({ mode: "unsupported", message: msg });
-          onStatus?.({ mode: "unsupported", message: msg });
-          onEnd?.();
-        }
-      };
-
-      audio.ontimeupdate = () => {
-        if (playbackSessionId !== sessionId) return;
-        if (audio.duration && Number.isFinite(audio.duration)) {
-          const pct = Math.round((audio.currentTime / audio.duration) * 100);
-          setAudioState({ progress: pct });
-          onProgress?.(pct);
-        }
-      };
-
-      audio.onended = () => {
-        if (playbackSessionId !== sessionId) return;
-        onProgress?.(100);
-        stopAdvisoryAudio();
-        onEnd?.();
-      };
-
-      audio.onerror = fallbackToSpeech;
-
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(fallbackToSpeech);
-      }
-      return true;
-    } catch {
-      // Fall through immediately to Web Speech API
+    } else {
+      const msg = "Audio playback is unavailable right now.";
+      stopAdvisoryAudio();
+      setAudioState({ mode: "unsupported", message: msg });
+      onStatus?.({ mode: "unsupported", message: msg });
+      onEnd?.();
     }
+  };
+
+  if (tryUrl && typeof Audio !== "undefined") {
+    playHtml5AudioUrl({
+      url: audioUrl,
+      sessionId,
+      id,
+      onEnd,
+      onStatus,
+      onProgress,
+      onFallback: fallbackToSpeech,
+    });
+    return true;
   }
 
   if (!cleanText) {
@@ -681,16 +753,36 @@ export function playAdvisoryAudio({
     return false;
   }
 
-  speakWithWebSpeech({
-    sessionId,
-    activeId: id,
-    text: cleanText,
-    dialect,
-    needCancelDelay: cancelledPriorSpeech,
-    onEnd,
-    onStatus,
-    onProgress,
-  });
+  // Request realistic human neural TTS from backend /api/tts before falling back to robotic browser speech
+  if (typeof Audio !== "undefined" && typeof fetch !== "undefined") {
+    setAudioState({
+      activeId: id,
+      isPlaying: true,
+      mode: "audio",
+      progress: 5,
+      message: "Preparing natural voice...",
+    });
+    onStatus?.({ mode: "audio", message: "Preparing natural voice..." });
 
+    fetchBackendNeuralAudioUrl(cleanText, dialect).then((neuralUrl) => {
+      if (playbackSessionId !== sessionId) return;
+      if (!neuralUrl) {
+        fallbackToSpeech();
+        return;
+      }
+      playHtml5AudioUrl({
+        url: neuralUrl,
+        sessionId,
+        id,
+        onEnd,
+        onStatus,
+        onProgress,
+        onFallback: fallbackToSpeech,
+      });
+    });
+    return true;
+  }
+
+  fallbackToSpeech();
   return true;
 }

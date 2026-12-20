@@ -1,4 +1,4 @@
-const CACHE_VERSION = "fasalkavach-v2";
+const CACHE_VERSION = "fasalkavach-v3";
 const APP_SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const TILE_CACHE = `${CACHE_VERSION}-tiles`;

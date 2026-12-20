@@ -19,6 +19,7 @@ import json
 import os
 from urllib.parse import parse_qs
 
+from ai_providers import synthesize_neural_tts
 from analyze_leaf_photo import triage_leaf_image
 from auth import (
     assign_sarpanch_role,
@@ -220,6 +221,14 @@ def lambda_handler(event, context=None):
                 return _response(200, res)
 
             body = _parse_json_body(event)
+
+            if path == "/api/tts":
+                _get_optional_caller(headers)
+                res = synthesize_neural_tts(
+                    plain_text=body.get("text", ""),
+                    dialect=body.get("dialect", "hindi"),
+                )
+                return _response(200, res)
 
             if path == "/api/auth/request-otp":
                 return _response(200, request_otp(body["phone_number"]))

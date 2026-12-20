@@ -10,8 +10,8 @@ import PhoneLoginScreen from "./components/onboarding/PhoneLoginScreen";
 import FarmerDashboard from "./components/farmer/FarmerDashboard";
 import TopRoleBar from "./components/TopRoleBar";
 
-const FarmerRegisterFlow = lazy(() => import("./components/onboarding/FarmerRegisterFlow"));
-const SarpanchRegisterFlow = lazy(() => import("./components/onboarding/SarpanchRegisterFlow"));
+import FarmerRegisterFlow from "./components/onboarding/FarmerRegisterFlow";
+import SarpanchRegisterFlow from "./components/onboarding/SarpanchRegisterFlow";
 const SarpanchDashboard = lazy(() => import("./components/sarpanch/SarpanchDashboard"));
 const MorningCheck = lazy(() => import("./components/morning/MorningCheck"));
 const AdminConsole = lazy(() => import("./components/admin/AdminConsole"));
@@ -41,6 +41,44 @@ function loadJson(key, fallback) {
     return raw ? JSON.parse(raw) : fallback;
   } catch {
     return fallback;
+  }
+}
+
+class ChunkErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch() {
+    // Error handled by fallback UI
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FBF9] px-6 text-center gap-4">
+          <p className="text-base font-bold text-[#0F2E1A]">
+            A new version of FasalKavach was deployed.
+          </p>
+          <p className="text-sm text-[#475569] max-w-sm">
+            Please refresh once to load the latest registration form and dashboard updates.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="min-h-[44px] px-5 rounded-xl bg-[#0F5E2E] text-white text-sm font-bold shadow-sm hover:bg-[#14532D] transition"
+          >
+            Refresh App
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
   }
 }
 
@@ -350,6 +388,7 @@ export default function App() {
     <div className="min-h-screen bg-[#F8FBF9] text-[#0F2E1A] overflow-x-clip">
       <OfflineBanner isOnline={pwa.isOnline} />
 
+      <ChunkErrorBoundary>
       <Suspense
         fallback={
           <div className="min-h-screen flex items-center justify-center bg-[#F8FBF9] text-sm font-bold text-[#0F5E2E]">
@@ -589,6 +628,7 @@ export default function App() {
         />
       )}
       </Suspense>
+      </ChunkErrorBoundary>
     </div>
   );
 }

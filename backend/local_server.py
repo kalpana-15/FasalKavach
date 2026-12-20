@@ -10,6 +10,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlparse
 
+from ai_providers import synthesize_neural_tts
 from analyze_leaf_photo import triage_leaf_image
 from auth import (
     assign_sarpanch_role,
@@ -292,6 +293,14 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                     filename=body.get("filename", ""),
                     crop_type=body.get("crop_type", "Potato"),
                     demo_hint=body.get("demo_hint", ""),
+                    dialect=body.get("dialect", "hindi"),
+                )
+                self._send_json(200, res)
+                return
+
+            if path == "/api/tts":
+                res = synthesize_neural_tts(
+                    plain_text=body.get("text", ""),
                     dialect=body.get("dialect", "hindi"),
                 )
                 self._send_json(200, res)

@@ -8,6 +8,7 @@ Used automatically when AWS Free Account Plan restricts Bedrock, Polly, or SNS S
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import os
@@ -26,6 +27,7 @@ DEFAULT_GEMINI_CANDIDATES = (
 )
 _DISCOVERED_GEMINI_MODELS: list[str] = []
 _BHASHINI_PIPELINE_CACHE: dict[str, dict] = {}
+_ON_DEMAND_TTS_CACHE: dict[str, dict] = {}
 
 
 def _clean_env(name: str) -> str:
@@ -583,3 +585,55 @@ def send_textbee_sms(to_phone: str, message: str) -> dict | None:
             "phone_number": to_phone,
             "error": str(exc),
         }
+
+
+def synthesize_neural_tts(plain_text: str, dialect: str = "hindi") -> dict:
+    """
+    On-demand realistic neural TTS for Crop Advisory, Fasal Salah Chat, and Leaf Check:
+      1. Google Gemini TTS (native accent for Hindi, Bhojpuri, Maithili, Indian English)
+      2. Microsoft Edge Neural TTS (hi-IN-SwaraNeural / en-IN-NeerjaNeural)
+      3. gTTS MP3 fallback
+    """
+    clean = re.sub(r"<[^>]+>", " ", plain_text or "")
+    clean = re.sub(r"\s+", " ", clean).strip()[:1200]
+    norm_dialect = (dialect or "hindi").strip().lower()
+    if not clean:
+        return {"audio_base64": "", "content_type": "audio/mpeg", "voice": "", "provider": "none"}
+
+    cache_key = hashlib.sha256(f"{norm_dialect}::{clean}".encode("utf-8")).hexdigest()[:24]
+    if cache_key in _ON_DEMAND_TTS_CACHE:
+        return _ON_DEMAND_TTS_CACHE[cache_key]
+
+    audio_bytes: bytes | None = None
+    voice = ""
+    provider = "none"
+
+    g_bytes, g_voice = synthesize_gemini_tts(clean, dialect=norm_dialect)
+    if g_bytes:
+        audio_bytes, voice, provider = g_bytes, g_voice, "gemini_tts"
+
+    if not audio_bytes:
+        e_bytes, e_voice = synthesize_edge_tts_mp3(clean, dialect=norm_dialect)
+        if e_bytes:
+            audio_bytes, voice, provider = e_bytes, e_voice, "edge_tts"
+
+    if not audio_bytes:
+        gt_bytes = synthesize_gtts_mp3(clean, dialect=norm_dialect)
+        if gt_bytes:
+            audio_bytes, voice, provider = gt_bytes, "gtts", "gtts"
+
+    if not audio_bytes:
+        return {"audio_base64": "", "content_type": "audio/mpeg", "voice": "", "provider": "none"}
+
+    content_type = detect_audio_content_type(audio_bytes)
+    result = {
+        "audio_base64": base64.b64encode(audio_bytes).decode("ascii"),
+        "content_type": content_type,
+        "voice": voice,
+        "provider": provider,
+        "dialect": norm_dialect,
+    }
+    if len(_ON_DEMAND_TTS_CACHE) > 64:
+        _ON_DEMAND_TTS_CACHE.clear()
+    _ON_DEMAND_TTS_CACHE[cache_key] = result
+    return result
