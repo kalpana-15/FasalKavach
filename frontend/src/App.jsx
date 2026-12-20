@@ -23,7 +23,7 @@ import {
   UpdateToast,
 } from "./components/PWAChrome";
 import { usePWA } from "./pwa/usePWA";
-import { clearAuthToken, fetchDashboardState } from "./services/api";
+import { clearAuthToken, deletePlot, fetchDashboardState, updatePlot } from "./services/api";
 import { normalizePhone10, parseRoute } from "./utils/routing";
 import { dedupePlotsById, filterPlotsForSarpanch } from "./utils/plotScope";
 import { stopVoicePlayback } from "./utils/voice";
@@ -289,6 +289,33 @@ export default function App() {
     );
   };
 
+  const handlePlotUpdated = useCallback(
+    async (plotId, updates) => {
+      const res = await updatePlot(plotId, updates, plots, clusterOffsets);
+      if (res?.plot) {
+        setPlots((prev) =>
+          prev.map((p) => (p.plot_id === plotId ? { ...p, ...res.plot } : p))
+        );
+      }
+      return res;
+    },
+    [plots, clusterOffsets]
+  );
+
+  const handlePlotDeleted = useCallback(
+    async (plotId) => {
+      await deletePlot(plotId);
+      setPlots((prev) => {
+        const next = prev.filter((p) => p.plot_id !== plotId);
+        if (selectedPlotId === plotId) {
+          setSelectedPlotId(next[0]?.plot_id || "");
+        }
+        return next;
+      });
+    },
+    [selectedPlotId]
+  );
+
   const handleFeedbackRecorded = ({ feedback, cluster_offset }) => {
     setFeedbackHistory((prev) => [feedback, ...prev]);
     setClusterOffsets((prev) =>
@@ -419,6 +446,8 @@ export default function App() {
             )
           }
           onOpenLeafTriage={() => setLeafModalOpen(true)}
+          onPlotUpdated={handlePlotUpdated}
+          onPlotDeleted={handlePlotDeleted}
           onFeedbackRecorded={handleFeedbackRecorded}
           onLogout={() => {
             clearAuthToken();
@@ -459,6 +488,8 @@ export default function App() {
           onSelectPlot={setSelectedPlotId}
           onEvaluationComplete={handleEvaluationComplete}
           onPlotCreated={addPlotsToState}
+          onPlotUpdated={handlePlotUpdated}
+          onPlotDeleted={handlePlotDeleted}
           onLogout={() => {
             clearAuthToken();
             navigate("/", "splash");
@@ -505,6 +536,8 @@ export default function App() {
             onChangeTab={setAdminTab}
             onEvaluationComplete={handleEvaluationComplete}
             onPlotCreated={addPlotsToState}
+            onPlotUpdated={handlePlotUpdated}
+            onPlotDeleted={handlePlotDeleted}
             onFeedbackRecorded={handleFeedbackRecorded}
             onAdjustClusterDelta={(clusterId, deltaLocal) =>
               setClusterOffsets((prev) =>

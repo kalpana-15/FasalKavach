@@ -598,3 +598,60 @@ def test_daily_safe_sms_strict_otp_regional_tts_and_gemini_audio(monkeypatch):
         }
     )
     assert pub_leaf["statusCode"] == 200
+
+
+def test_edit_and_delete_plot_with_rbac():
+    import api_handler
+    import json
+
+    auth.request_otp("9835011201")
+    farmer_token = auth.verify_otp("9835011201", "123456")["token"]
+    farmer_headers = {"Authorization": f"Bearer {farmer_token}"}
+
+    # Farmer can edit their own plot (plot-nalanda-01 belongs to +919835011201)
+    edit_res = api_handler.lambda_handler(
+        {
+            "rawPath": "/api/plots/plot-nalanda-01",
+            "requestContext": {"http": {"method": "PUT"}},
+            "headers": farmer_headers,
+            "body": json.dumps(
+                {
+                    "crop_type": "Tomato",
+                    "growth_stage": "Flowering",
+                    "dialect": "bhojpuri",
+                    "area_value": 2.5,
+                    "area_unit": "bigha",
+                }
+            ),
+        }
+    )
+    assert edit_res["statusCode"] == 200
+    updated_plot = json.loads(edit_res["body"])["plot"]
+    assert updated_plot["crop_type"] == "Tomato"
+    assert updated_plot["dialect"] == "bhojpuri"
+    assert updated_plot["area_acres"] == 1.56
+
+    # Farmer cannot edit someone else's plot
+    forbidden = api_handler.lambda_handler(
+        {
+            "rawPath": "/api/plots/plot-samastipur-01",
+            "requestContext": {"http": {"method": "PUT"}},
+            "headers": farmer_headers,
+            "body": json.dumps({"crop_type": "Peas"}),
+        }
+    )
+    assert forbidden["statusCode"] == 403
+
+    # Admin can delete a plot
+    auth.request_otp("9800000001")
+    admin_token = auth.verify_otp("9800000001", "123456")["token"]
+    del_res = api_handler.lambda_handler(
+        {
+            "rawPath": "/api/plots/plot-samastipur-01",
+            "requestContext": {"http": {"method": "DELETE"}},
+            "headers": {"Authorization": f"Bearer {admin_token}"},
+        }
+    )
+    assert del_res["statusCode"] == 200
+    assert json.loads(del_res["body"])["deleted"] is True
+    assert evaluate_frost_risk.get_plot_by_id("plot-samastipur-01") is None

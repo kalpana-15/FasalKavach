@@ -23,11 +23,13 @@ from auth import (
 from chat_advisor import answer_fasal_salah_chat, transcribe_and_answer_audio
 from evaluate_frost_risk import (
     create_plot_record,
+    delete_plot_record,
     evaluate_and_dispatch_for_api,
     get_plot_by_id,
     load_dashboard_state_for_user,
     query_plots_by_phone,
     run_scheduled_4pm_batch,
+    update_plot_record,
 )
 from log_farmer_feedback import record_ground_truth
 from send_voice_alert import resolve_short_audio_url
@@ -51,7 +53,7 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -75,7 +77,7 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         self.end_headers()
 
@@ -141,6 +143,38 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"sarpanch_users": sarpanch_list, "all_users": users})
                 return
 
+            self._send_json(404, {"error": "Not found"})
+        except PermissionError as exc:
+            self._send_json(403, {"error": str(exc)})
+        except Exception as exc:
+            self._send_json(400, {"error": str(exc)})
+
+    def do_PUT(self):
+        try:
+            path = urlparse(self.path).path
+            if path.startswith("/api/plots/"):
+                plot_id = path[len("/api/plots/"):].strip("/")
+                user = self._get_caller()
+                body = self._read_json()
+                self._send_json(200, update_plot_record(user, plot_id, body))
+                return
+            self._send_json(404, {"error": "Not found"})
+        except PermissionError as exc:
+            self._send_json(403, {"error": str(exc)})
+        except Exception as exc:
+            self._send_json(400, {"error": str(exc)})
+
+    def do_PATCH(self):
+        self.do_PUT()
+
+    def do_DELETE(self):
+        try:
+            path = urlparse(self.path).path
+            if path.startswith("/api/plots/"):
+                plot_id = path[len("/api/plots/"):].strip("/")
+                user = self._get_caller()
+                self._send_json(200, delete_plot_record(user, plot_id))
+                return
             self._send_json(404, {"error": "Not found"})
         except PermissionError as exc:
             self._send_json(403, {"error": str(exc)})
@@ -274,6 +308,38 @@ class FasalKavachHandler(BaseHTTPRequestHandler):
                 self._send_json(200, res)
                 return
 
+            self._send_json(404, {"error": "Not found"})
+        except PermissionError as exc:
+            self._send_json(403, {"error": str(exc)})
+        except Exception as exc:
+            self._send_json(400, {"error": str(exc)})
+
+    def do_PUT(self):
+        try:
+            path = urlparse(self.path).path
+            if path.startswith("/api/plots/"):
+                plot_id = path[len("/api/plots/"):].strip("/")
+                user = self._get_caller()
+                body = self._read_json()
+                self._send_json(200, update_plot_record(user, plot_id, body))
+                return
+            self._send_json(404, {"error": "Not found"})
+        except PermissionError as exc:
+            self._send_json(403, {"error": str(exc)})
+        except Exception as exc:
+            self._send_json(400, {"error": str(exc)})
+
+    def do_PATCH(self):
+        self.do_PUT()
+
+    def do_DELETE(self):
+        try:
+            path = urlparse(self.path).path
+            if path.startswith("/api/plots/"):
+                plot_id = path[len("/api/plots/"):].strip("/")
+                user = self._get_caller()
+                self._send_json(200, delete_plot_record(user, plot_id))
+                return
             self._send_json(404, {"error": "Not found"})
         except PermissionError as exc:
             self._send_json(403, {"error": str(exc)})

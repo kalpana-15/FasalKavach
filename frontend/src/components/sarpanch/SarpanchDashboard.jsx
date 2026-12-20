@@ -12,6 +12,7 @@ import {
   Megaphone,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -20,6 +21,7 @@ import {
   Sliders,
   Square,
   ThermometerSnowflake,
+  Trash2,
   User,
   Users,
   Volume2,
@@ -34,6 +36,7 @@ import {
 import { formatPhoneE164, normalizePhone10 } from "../../utils/routing";
 import { speakVoiceText, stopVoicePlayback } from "../../utils/voice";
 import { PastoralTopBar } from "../ui/PastoralChrome";
+import EditPlotModal from "../EditPlotModal";
 
 const PRIMARY_NAV_ITEMS = [
   { id: "overview", label: "Village Overview", shortLabel: "Overview", icon: MapPin },
@@ -77,6 +80,8 @@ export default function SarpanchDashboard({
   onSelectPlot,
   onEvaluationComplete,
   onPlotCreated,
+  onPlotUpdated,
+  onPlotDeleted,
   onLogout,
   isOnline,
 }) {
@@ -96,6 +101,7 @@ export default function SarpanchDashboard({
     area_value: "1.5",
   });
   const [addingFarmer, setAddingFarmer] = useState(false);
+  const [editingPlot, setEditingPlot] = useState(null);
 
   // Simulator / Broadcast state
   const [tempC, setTempC] = useState(2.5);
@@ -621,14 +627,13 @@ export default function SarpanchDashboard({
                       ).length;
                       const needsChecklist = r === "CRITICAL_FROST" || r === "BLIGHT_WATCH";
                       return (
-                        <button
+                        <div
                           key={p.plot_id}
-                          type="button"
                           onClick={() => {
                             onSelectPlot(p.plot_id);
                             setActiveTab("overview");
                           }}
-                          className="min-h-[60px] p-3 rounded-xl bg-[#F8FBF9] hover:bg-[#DFF2DB] border border-[#E5E7EB] flex items-center justify-between gap-2 text-left transition"
+                          className="min-h-[60px] p-3 rounded-xl bg-[#F8FBF9] hover:bg-[#DFF2DB]/60 border border-[#E5E7EB] flex items-center justify-between gap-2 text-left transition cursor-pointer"
                         >
                           <div className="min-w-0">
                             <p className="text-xs sm:text-sm font-extrabold text-[#0F2E1A] truncate">
@@ -639,23 +644,47 @@ export default function SarpanchDashboard({
                               {p.crop_type} ({p.growth_stage}) · {p.village}
                             </p>
                           </div>
-                          <div className="flex flex-col items-end gap-1 shrink-0">
+                          <div className="flex flex-col items-end gap-1.5 shrink-0">
                             <span
                               className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${st.badge}`}
                             >
                               {st.label}
                             </span>
-                            {needsChecklist && (
-                              <span
-                                className={`text-[10px] font-bold ${
-                                  doneCount === 3 ? "text-[#16A34A]" : "text-[#475569]"
-                                }`}
+                            <div className="flex items-center gap-1">
+                              {needsChecklist && (
+                                <span
+                                  className={`text-[10px] font-bold mr-1 ${
+                                    doneCount === 3 ? "text-[#16A34A]" : "text-[#475569]"
+                                  }`}
+                                >
+                                  {doneCount}/3
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                aria-label={`Edit ${p.farmer_name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingPlot(p);
+                                }}
+                                className="p-1.5 rounded-lg bg-white hover:bg-[#DFF2DB] border border-[#E5E7EB] text-[#0F5E2E] transition"
                               >
-                                Checklist: {doneCount}/3
-                              </span>
-                            )}
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Delete ${p.farmer_name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingPlot(p);
+                                }}
+                                className="p-1.5 rounded-lg bg-white hover:bg-[#FEF2F2] border border-[#E5E7EB] text-[#DC2626] transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -1094,6 +1123,20 @@ export default function SarpanchDashboard({
           </div>
         </div>
       </nav>
+
+      <EditPlotModal
+        isOpen={Boolean(editingPlot)}
+        plot={editingPlot}
+        role="sarpanch"
+        theme="light"
+        onClose={() => setEditingPlot(null)}
+        onSave={async (plotId, payload) => {
+          if (onPlotUpdated) await onPlotUpdated(plotId, payload);
+        }}
+        onDelete={async (plotId) => {
+          if (onPlotDeleted) await onPlotDeleted(plotId);
+        }}
+      />
     </div>
   );
 }

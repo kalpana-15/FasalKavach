@@ -781,6 +781,145 @@ def create_plot_record(user: dict, body: dict) -> dict:
     }
 
 
+def update_plot_record(user: dict, plot_id: str, body: dict) -> dict:
+    """
+    Updates an existing plot's registered details in DynamoDB (or local_db.json),
+    enforces role-based access via can_access_plot, re-evaluates baseline risk,
+    and returns `{ "plot": { ...updated_plot, "evaluation": baseline_eval }, "evaluation": baseline_eval }`.
+    """
+    from auth import can_access_plot, normalize_phone
+
+    existing = get_plot_by_id(plot_id)
+    if not existing:
+        raise ValueError(f"Unknown plot_id: {plot_id}")
+    if not can_access_plot(user, existing):
+        raise PermissionError("You do not have permission to edit this plot")
+
+    updated = dict(existing)
+    for key in ("farmer_name", "land_name", "village", "district", "state", "pin_code", "crop_type", "growth_stage", "access_type"):
+        if key in body and body[key] is not None and str(body[key]).strip() != "":
+            updated[key] = str(body[key]).strip()
+
+    if "dialect" in body and body["dialect"]:
+        updated["dialect"] = str(body["dialect"]).strip().lower()
+
+    if "area_value" in body or "area_unit" in body:
+        area_val = float(body.get("area_value", updated.get("area_value", 1.0)))
+        area_unit = str(body.get("area_unit", updated.get("area_unit", "bigha"))).strip().lower()
+        updated["area_value"] = area_val
+        updated["area_unit"] = area_unit
+        updated["area_acres"] = round(area_val * 0.625, 2) if area_unit == "bigha" else round(area_val, 2)
+
+    if "latitude" in body and body["latitude"] not in (None, ""):
+        updated["latitude"] = float(body["latitude"])
+    if "longitude" in body and body["longitude"] not in (None, ""):
+        updated["longitude"] = float(body["longitude"])
+
+    role = (user.get("role") or "FARMER").upper()
+    raw_phone = body.get("phone_number") or body.get("phone")
+    if raw_phone and role in ("ADMIN", "SARPANCH"):
+        norm_phone = normalize_phone(raw_phone)
+        updated["phone"] = norm_phone
+        updated["phone_number"] = norm_phone
+
+    district = updated.get("district", "Nalanda")
+    village = updated.get("village", "Hilsa")
+    updated["cluster_id"] = (
+        str(body.get("cluster_id")).strip()
+        if body.get("cluster_id")
+        else f"{district.lower().replace(' ', '-')}-{village.lower().replace(' ', '-')}"
+    )
+    updated["updated_at"] = _now_ist().isoformat(timespec="seconds")
+
+    cluster_delta = 0.0
+    if MOCK_AWS:
+        db = load_local_db()
+        plots_list = db.setdefault("FasalKavach_Plots", [])
+        idx = next((i for i, p in enumerate(plots_list) if p.get("plot_id") == plot_id), None)
+        if idx is None:
+            raise ValueError(f"Unknown plot_id: {plot_id}")
+        plots_list[idx] = updated
+        offsets = db.setdefault("FasalKavach_ClusterOffsets", [])
+        existing_cluster = next((c for c in offsets if c["cluster_id"] == updated["cluster_id"]), None)
+        if existing_cluster:
+            cluster_delta = float(existing_cluster.get("delta_local", 0.0))
+        else:
+            offsets.append(
+                {
+                    "cluster_id": updated["cluster_id"],
+                    "district": district,
+                    "block": village,
+                    "delta_local": 0.0,
+                    "consecutive_false_positives": 0,
+                    "total_reports": 0,
+                    "frost_confirmed_count": 0,
+                    "estimated_savings_inr": 0,
+                    "updated_at": _now_ist().isoformat(timespec="seconds"),
+                }
+            )
+        save_local_db(db)
+    else:
+        import boto3
+
+        dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+        dynamodb.Table("FasalKavach_Plots").put_item(Item=_to_ddb_decimals(updated))
+        offsets_table = dynamodb.Table("FasalKavach_ClusterOffsets")
+        existing_cluster = offsets_table.get_item(Key={"cluster_id": updated["cluster_id"]}).get("Item")
+        if existing_cluster:
+            cluster_delta = float(existing_cluster.get("delta_local", 0.0))
+        else:
+            offsets_table.put_item(
+                Item=_to_ddb_decimals(
+                    {
+                        "cluster_id": updated["cluster_id"],
+                        "district": district,
+                        "block": village,
+                        "delta_local": 0.0,
+                        "consecutive_false_positives": 0,
+                        "total_reports": 0,
+                        "frost_confirmed_count": 0,
+                        "estimated_savings_inr": 0,
+                        "updated_at": _now_ist().isoformat(timespec="seconds"),
+                    }
+                )
+            )
+
+    baseline_eval = evaluate_plot_risk(updated, delta_local=cluster_delta)
+    _persist_risk_log(baseline_eval, None)
+
+    return {
+        "plot": {**updated, "evaluation": baseline_eval},
+        "evaluation": baseline_eval,
+    }
+
+
+def delete_plot_record(user: dict, plot_id: str) -> dict:
+    """
+    Deletes a plot from DynamoDB (or local_db.json) after verifying caller access via can_access_plot.
+    """
+    from auth import can_access_plot
+
+    existing = get_plot_by_id(plot_id)
+    if not existing:
+        raise ValueError(f"Unknown plot_id: {plot_id}")
+    if not can_access_plot(user, existing):
+        raise PermissionError("You do not have permission to delete this plot")
+
+    if MOCK_AWS:
+        db = load_local_db()
+        db["FasalKavach_Plots"] = [
+            p for p in db.get("FasalKavach_Plots", []) if p.get("plot_id") != plot_id
+        ]
+        save_local_db(db)
+    else:
+        import boto3
+
+        dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
+        dynamodb.Table("FasalKavach_Plots").delete_item(Key={"plot_id": plot_id})
+
+    return {"deleted": True, "plot_id": plot_id}
+
+
 def _load_plots_and_offsets() -> tuple:
     if MOCK_AWS:
         db = load_local_db()

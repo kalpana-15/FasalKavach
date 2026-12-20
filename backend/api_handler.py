@@ -32,11 +32,13 @@ from auth import (
 from chat_advisor import answer_fasal_salah_chat, transcribe_and_answer_audio
 from evaluate_frost_risk import (
     create_plot_record,
+    delete_plot_record,
     evaluate_and_dispatch_for_api,
     get_plot_by_id,
     load_dashboard_state_for_user,
     query_plots_by_phone,
     run_scheduled_4pm_batch,
+    update_plot_record,
 )
 from log_farmer_feedback import record_ground_truth
 from send_voice_alert import resolve_short_audio_url
@@ -55,7 +57,7 @@ DEV_ANON_USER = {
 CORS_HEADERS = {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
 }
 
@@ -293,6 +295,21 @@ def lambda_handler(event, context=None):
                     language=body.get("language", "hindi"),
                 )
                 return _response(200, res)
+
+        if method in ("PUT", "PATCH") and path.startswith("/api/plots/"):
+            plot_id = path[len("/api/plots/"):].strip("/")
+            if not plot_id:
+                return _response(400, {"error": "Missing plot_id"})
+            user = _get_caller(headers)
+            body = _parse_json_body(event)
+            return _response(200, update_plot_record(user, plot_id, body))
+
+        if method == "DELETE" and path.startswith("/api/plots/"):
+            plot_id = path[len("/api/plots/"):].strip("/")
+            if not plot_id:
+                return _response(400, {"error": "Missing plot_id"})
+            user = _get_caller(headers)
+            return _response(200, delete_plot_record(user, plot_id))
 
         return _response(404, {"error": f"Route not found: {method} {path}"})
     except PermissionError as exc:

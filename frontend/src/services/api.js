@@ -712,6 +712,69 @@ export async function registerNewPlot(formData, allPlots, clusterOffsets) {
   };
 }
 
+export async function updatePlot(plotId, updates, allPlots = [], clusterOffsets = []) {
+  const remote = await tryFetchBackend(
+    `/api/plots/${encodeURIComponent(plotId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(updates),
+    },
+    18000
+  );
+  if (remote?.plot) return { ...remote, source: "backend" };
+
+  const existing = allPlots.find((p) => p.plot_id === plotId);
+  if (!existing) return null;
+
+  const areaVal = Number(updates.area_value ?? existing.area_value ?? 1);
+  const areaUnit = String(updates.area_unit ?? existing.area_unit ?? "bigha").toLowerCase();
+  const areaAcres = Number((areaUnit === "bigha" ? areaVal * 0.625 : areaVal).toFixed(2));
+  const district = updates.district || existing.district || "Nalanda";
+  const village = updates.village || existing.village || "Hilsa";
+  const clusterId = `${district.toLowerCase().replace(/\s+/g, "-")}-${village
+    .toLowerCase()
+    .replace(/\s+/g, "-")}`;
+
+  const merged = {
+    ...existing,
+    ...updates,
+    area_value: areaVal,
+    area_unit: areaUnit,
+    area_acres: areaAcres,
+    district,
+    village,
+    cluster_id: clusterId,
+    dialect: String(updates.dialect ?? existing.dialect ?? "hindi").toLowerCase(),
+    updated_at: new Date().toISOString(),
+  };
+
+  const clusterDelta =
+    clusterOffsets.find((c) => c.cluster_id === clusterId)?.delta_local ?? 0;
+  const { evaluation } = evaluateLocalSimulation(
+    merged,
+    clusterDelta,
+    null,
+    allPlots.map((p) => (p.plot_id === plotId ? merged : p)),
+    clusterOffsets
+  );
+
+  return {
+    plot: { ...merged, evaluation },
+    evaluation,
+    source: "local",
+  };
+}
+
+export async function deletePlot(plotId) {
+  const remote = await tryFetchBackend(
+    `/api/plots/${encodeURIComponent(plotId)}`,
+    { method: "DELETE" },
+    15000
+  );
+  if (remote?.deleted) return { ...remote, source: "backend" };
+  return { deleted: true, plot_id: plotId, source: "local" };
+}
+
 export async function submitGroundTruthFeedback({
   plot,
   outcome,

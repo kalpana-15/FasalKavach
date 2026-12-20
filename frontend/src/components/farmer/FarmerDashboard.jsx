@@ -14,6 +14,7 @@ import {
   Leaf,
   LogOut,
   MessageSquare,
+  Pencil,
   Play,
   PlusCircle,
   Share2,
@@ -21,6 +22,7 @@ import {
   Square,
   Thermometer,
   ThermometerSnowflake,
+  Trash2,
   User,
   Users,
   Volume2,
@@ -44,6 +46,7 @@ import {
 } from "../../utils/audioPlayer";
 import { MorningCheckContent } from "../morning/MorningCheck";
 import { PastoralTopBar } from "../ui/PastoralChrome";
+import EditPlotModal from "../EditPlotModal";
 import FasalSalahChat from "./FasalSalahChat";
 
 const STATUS_META = {
@@ -122,6 +125,8 @@ export default function FarmerDashboard({
   checklistsByPlot = {},
   onToggleChecklistItem,
   onUpdatePlotDialect,
+  onPlotUpdated,
+  onPlotDeleted,
   onAddMorePlots,
   onOpenLeafTriage,
   onFeedbackRecorded,
@@ -136,6 +141,7 @@ export default function FarmerDashboard({
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [sprayWindowOpen, setSprayWindowOpen] = useState(false);
   const [smsExpanded, setSmsExpanded] = useState(false);
+  const [editingPlot, setEditingPlot] = useState(null);
   const [audioState, setAudioState] = useState({
     activeId: null,
     isPlaying: false,
@@ -1061,6 +1067,25 @@ export default function FarmerDashboard({
             </div>
 
             <div className="space-y-2.5 pt-2">
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingPlot(activePlot)}
+                  className="min-h-[46px] rounded-xl bg-white hover:bg-[#DFF2DB]/60 border border-[#2E8B57]/35 text-sm font-bold text-[#0F5E2E] inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <Pencil className="w-4 h-4" />
+                  Edit Plot
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingPlot(activePlot)}
+                  className="min-h-[46px] rounded-xl bg-[#FEF2F2] hover:bg-red-100 border border-red-200 text-sm font-bold text-[#DC2626] inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Delete Plot
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={onAddMorePlots}
@@ -1113,6 +1138,20 @@ export default function FarmerDashboard({
           })}
         </div>
       </nav>
+
+      <EditPlotModal
+        isOpen={Boolean(editingPlot)}
+        plot={editingPlot}
+        role="farmer"
+        theme="light"
+        onClose={() => setEditingPlot(null)}
+        onSave={async (plotId, payload) => {
+          if (onPlotUpdated) await onPlotUpdated(plotId, payload);
+        }}
+        onDelete={async (plotId) => {
+          if (onPlotDeleted) await onPlotDeleted(plotId);
+        }}
+      />
     </div>
   );
 }

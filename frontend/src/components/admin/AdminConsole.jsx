@@ -10,6 +10,7 @@ import {
   IndianRupee,
   Map as MapIcon,
   MessageSquare,
+  Pencil,
   Phone,
   PlusCircle,
   RotateCcw,
@@ -19,6 +20,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   ThermometerSnowflake,
+  Trash2,
   Users,
   X,
   AlertTriangle,
@@ -28,6 +30,7 @@ import PlotTelemetryCard from "../PlotTelemetryCard";
 import OnboardingForm from "../OnboardingForm";
 import WeatherSimulator from "../WeatherSimulator";
 import CalibrationLog from "../CalibrationLog";
+import EditPlotModal from "../EditPlotModal";
 import { buildLocalDualAdvisory, getAuthToken } from "../../services/api";
 import { getVerifyExternalUrl, normalizePhone10 } from "../../utils/routing";
 
@@ -53,6 +56,8 @@ export default function AdminConsole({
   onChangeTab,
   onEvaluationComplete,
   onPlotCreated,
+  onPlotUpdated,
+  onPlotDeleted,
   onFeedbackRecorded,
   onAdjustClusterDelta,
   onOpenLeafTriage,
@@ -60,6 +65,7 @@ export default function AdminConsole({
 }) {
   const [pinAdjustMode, setPinAdjustMode] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [editingPlot, setEditingPlot] = useState(null);
   const [offsetsOpen, setOffsetsOpen] = useState(false);
   const [riskFilter, setRiskFilter] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
@@ -664,6 +670,16 @@ export default function AdminConsole({
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
+                    {selectedPlot && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingPlot(selectedPlot)}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#171B22] hover:bg-[#1E242B] border border-[#262E37] text-xs font-semibold text-[#E4E4E7] inline-flex items-center gap-1.5 fk-press"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Edit / Delete
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onChangeTab("simulator")}
@@ -847,6 +863,22 @@ export default function AdminConsole({
                                     className="px-2.5 py-1.5 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/30 text-[11px] font-semibold text-[#34D399]"
                                   >
                                     Simulate
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Edit ${p.farmer_name}`}
+                                    onClick={() => setEditingPlot(p)}
+                                    className="p-1.5 rounded-lg bg-[#171B22] hover:bg-[#1E242B] border border-[#262E37] text-[#E4E4E7]"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Delete ${p.farmer_name}`}
+                                    onClick={() => setEditingPlot(p)}
+                                    className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-[#FCA5A5]"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </td>
@@ -1170,6 +1202,26 @@ export default function AdminConsole({
           <span>{toastMsg}</span>
         </div>
       )}
+
+      <EditPlotModal
+        isOpen={Boolean(editingPlot)}
+        plot={editingPlot}
+        role="admin"
+        theme="dark"
+        onClose={() => setEditingPlot(null)}
+        onSave={async (plotId, payload) => {
+          if (onPlotUpdated) {
+            await onPlotUpdated(plotId, payload);
+            showToast(`Updated plot ${payload.farmer_name || plotId}`);
+          }
+        }}
+        onDelete={async (plotId) => {
+          if (onPlotDeleted) {
+            await onPlotDeleted(plotId);
+            showToast(`Deleted plot ${plotId}`);
+          }
+        }}
+      />
     </div>
   );
 }
